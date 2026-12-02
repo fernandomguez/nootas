@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo del icono: el degradado "aurora" de la app (índigo profundo a violeta). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0" android:color="#FF1B1F4B" />
+                <item android:offset="0.55" android:color="#FF3D3480" />
+                <item android:offset="1" android:color="#FF8A5FC4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Brillo suave arriba a la izquierda, como la luz de los paneles de vidrio. -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="22"
+                android:centerY="18"
+                android:gradientRadius="60">
+                <item android:offset="0" android:color="#405B8CFF" />
+                <item android:offset="1" android:color="#005B8CFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

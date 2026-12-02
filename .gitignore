@@ -1,0 +1,15 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.claude/settings.local.json
+
+# Capturas de revisión de diseño (pesadas, se regeneran)
+.impeccable/review/
+
+# Firma de release (nunca al repo)
+keystore.properties
+*.jks
