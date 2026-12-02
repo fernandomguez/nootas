@@ -1,0 +1,13 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.claude/settings.local.json
+
+
+# Firma de release (nunca al repo)
+keystore.properties
+*.jks
