@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -43,8 +45,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.fernandomguez.nootas.ui.screens.AfterRecordingDialog
 import com.fernandomguez.nootas.ui.screens.HistoryScreen
 import com.fernandomguez.nootas.ui.screens.NoteDetailScreen
+import com.fernandomguez.nootas.ui.screens.NoteEditScreen
 import com.fernandomguez.nootas.ui.screens.RecorderScreen
 import com.fernandomguez.nootas.ui.screens.SettingsScreen
 import com.fernandomguez.nootas.ui.theme.AuroraBackground
@@ -72,8 +76,10 @@ private object Routes {
     const val RECORDER = "recorder"
     const val HISTORY = "history"
     const val DETAIL = "detail/{noteId}"
+    const val EDIT = "edit/{noteId}"
     const val SETTINGS = "settings"
     fun detail(id: Long) = "detail/$id"
+    fun edit(id: Long) = "edit/$id"
 }
 
 private data class TopLevel(val route: String, val label: String, val icon: ImageVector)
@@ -104,7 +110,8 @@ private fun NootasApp() {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showNavBar = currentRoute != Routes.DETAIL
+    val isEditing = currentRoute == Routes.EDIT
+    val showNavBar = currentRoute != Routes.DETAIL && !isEditing
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Hueco que el contenido deja libre al final para no quedar tapado por la cápsula flotante.
@@ -114,6 +121,17 @@ private fun NootasApp() {
         val message = state.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.consumeMessage()
+    }
+
+    // Aquí y no en una pantalla: se pregunta esté donde esté el usuario al parar.
+    state.pendingQuestion?.let { question ->
+        AfterRecordingDialog(
+            question = question,
+            onCreateNote = { viewModel.createNote(question.noteId) },
+            onKeepAudio = { viewModel.keepAudioOnly(question.noteId) },
+            onConfirmDiscard = { viewModel.confirmDiscard(question.noteId, it) },
+            onDiscard = { viewModel.discardRecording(question.noteId) },
+        )
     }
 
     CompositionLocalProvider(LocalFloatingBarInset provides floatingInset) {
@@ -127,6 +145,8 @@ private fun NootasApp() {
                             onSelectTemplate = viewModel::selectTemplate,
                             onStartRecording = viewModel::startRecording,
                             onStopRecording = viewModel::stopRecording,
+                            onMarkImportant = viewModel::markImportant,
+                            onUndoMark = viewModel::undoMark,
                             onPermissionDenied = viewModel::showMessage,
                             onOpenSettings = { navController.navigateTopLevel(Routes.SETTINGS) },
                         )
@@ -135,6 +155,11 @@ private fun NootasApp() {
                         HistoryScreen(
                             notes = state.notes,
                             processingIds = state.processingIds,
+                            searchQuery = viewModel.searchQuery,
+                            modeFilter = state.modeFilter,
+                            searchResult = state.searchResult,
+                            onSelectMode = viewModel::selectModeFilter,
+                            onClearSearch = viewModel::clearSearch,
                             onOpenNote = { id -> navController.navigate(Routes.detail(id)) },
                             onStartRecording = { navController.navigateTopLevel(Routes.RECORDER) },
                             onRetry = viewModel::retry,
@@ -150,11 +175,34 @@ private fun NootasApp() {
                             note = state.notes.firstOrNull { it.id == noteId },
                             isProcessing = noteId in state.processingIds,
                             onBack = { navController.popBackStack() },
+                            onEdit = { id ->
+                                // Solo desde el detalle ya asentado: un doble toque no reinicia el borrador.
+                                if (navController.currentDestination?.route == Routes.DETAIL) {
+                                    viewModel.openEditor(id)
+                                    navController.navigate(Routes.edit(id))
+                                }
+                            },
                             onRetry = viewModel::retry,
                             onReprocess = viewModel::reprocess,
                             onExport = viewModel::exportMarkdown,
                             onExportAudio = viewModel::exportAudio,
                             onMessage = viewModel::showMessage,
+                        )
+                    }
+                    composable(
+                        route = Routes.EDIT,
+                        arguments = listOf(navArgument("noteId") { type = NavType.LongType }),
+                    ) { entry ->
+                        val noteId = entry.arguments?.getLong("noteId") ?: -1L
+                        val noteLoaded = state.notes.any { it.id == noteId }
+                        LaunchedEffect(noteId, noteLoaded) { viewModel.ensureEditor(noteId) }
+                        NoteEditScreen(
+                            editor = state.editor?.takeIf { it.noteId == noteId },
+                            onSave = viewModel::saveEditor,
+                            onClose = {
+                                // Dos toques seguidos no deben sacar también del detalle.
+                                if (navController.currentDestination?.route == Routes.EDIT) navController.popBackStack()
+                            },
                         )
                     }
                     composable(Routes.SETTINGS) {
@@ -209,7 +257,16 @@ private fun NootasApp() {
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (showNavBar) floatingInset else navBarBottom + FloatingCapsuleHeight + 32.dp)
+                    .then(
+                        // Editando, el aviso va justo encima del teclado.
+                        if (isEditing) {
+                            Modifier.navigationBarsPadding().imePadding().padding(bottom = 16.dp)
+                        } else {
+                            Modifier.padding(
+                                bottom = if (showNavBar) floatingInset else navBarBottom + FloatingCapsuleHeight + 32.dp,
+                            )
+                        },
+                    )
                     .padding(horizontal = 16.dp),
             )
         }

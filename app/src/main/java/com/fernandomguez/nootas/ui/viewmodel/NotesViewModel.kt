@@ -1,6 +1,9 @@
 package com.fernandomguez.nootas.ui.viewmodel
 
 import android.app.Application
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,16 +16,24 @@ import com.fernandomguez.nootas.data.local.NoteStatus
 import com.fernandomguez.nootas.data.local.RecordingStorage
 import com.fernandomguez.nootas.data.local.SecurePreferences
 import com.fernandomguez.nootas.data.remote.NoteTemplate
+import com.fernandomguez.nootas.data.remote.PromptTemplates
 import com.fernandomguez.nootas.service.AudioRecordingService
 import com.fernandomguez.nootas.work.ProcessNoteWorker
 import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -35,7 +46,27 @@ import java.util.Date
 import java.util.Locale
 
 /** Acción tras parar una grabación válida (ya en PENDING). */
-internal enum class AfterStop { PROCESS, ASK_API_KEY, KEEP_PENDING_UNCLOSED }
+internal enum class AfterStop { ASK, KEEP_PENDING_UNCLOSED, KEEP_PENDING_DAMAGED }
+
+/** Si procesar de nuevo la nota borraría texto cambiado a mano: entonces se pregunta antes. */
+internal fun needsReprocessConfirmation(note: NoteEntity): Boolean =
+    note.editedByUser && !note.markdownContent.isNullOrBlank()
+
+/** Qué hacer al guardar una edición a mano. */
+internal sealed interface NoteEdit {
+    data class Save(val title: String, val markdownContent: String?, val editedByUser: Boolean) : NoteEdit
+    data object Unchanged : NoteEdit
+    data class Rejected(val reason: String) : NoteEdit
+}
+
+/** Grabación recién guardada sobre la que el usuario aún no ha decidido qué hacer. */
+data class PendingQuestion(
+    val noteId: Long,
+    val durationMs: Long,
+    val markerCount: Int,
+    /** Se ha pulsado «Descartar» y falta confirmarlo. */
+    val confirmingDiscard: Boolean = false,
+)
 
 data class UiState(
     val notes: List<NoteEntity> = emptyList(),
@@ -43,11 +74,21 @@ data class UiState(
     val selectedTemplate: NoteTemplate? = null,
     val isRecording: Boolean = false,
     val elapsedMs: Long = 0,
+    /** Momentos importantes (ms desde el inicio) de la grabación en curso o de la última. */
+    val markers: List<Long> = emptyList(),
     val hasApiKey: Boolean = false,
     /** API key enmascarada (`AIza…xyz1`) para Settings; nunca la key completa. */
     val maskedApiKey: String? = null,
     /** Ids de las notas que se están procesando en este momento. */
     val processingIds: Set<Long> = emptySet(),
+    /** Pregunta al parar. Solo vive en memoria: si la app se cierra, la nota queda pendiente. */
+    val pendingQuestion: PendingQuestion? = null,
+    /** Borrador de la última edición abierta. */
+    val editor: NoteEditorState? = null,
+    /** Modo elegido en el filtro de Notas (nombre de `NoteTemplate`); null es «Todas». */
+    val modeFilter: String? = null,
+    /** Último resultado del buscador de Notas; puede ir por detrás de lo que se está escribiendo. */
+    val searchResult: SearchResult = SearchResult(),
     /** Errores y avisos de un solo uso. */
     val message: String? = null,
 )
@@ -71,6 +112,9 @@ class NotesViewModel(
      */
     val micLevel: StateFlow<Float> = AudioRecordingService.micLevel
 
+    /** Texto del buscador de Notas. Solo en memoria: al abrir la app de nuevo empieza vacío. */
+    val searchQuery = TextFieldState()
+
     /** Nota en curso de grabación (o arrancando / finalizando). Solo se toca desde el main thread. */
     private var currentNoteId: Long? = null
     private var currentFile: File? = null
@@ -83,10 +127,12 @@ class NotesViewModel(
     private var unclosedFilePath: String? = null
 
     init {
+        viewModelScope.launch { observeSearch() }
         viewModelScope.launch {
             val adoptedId = recoverOrResetInterrupted()
             launch { dao.observeAll().collect { notes -> _uiState.update { it.copy(notes = notes) } } }
             launch { observeRecordingState() }
+            launch { AudioRecordingService.markers.collect { marks -> _uiState.update { it.copy(markers = marks) } } }
             launch { observeProcessingWork() }
             // Si se adoptó una grabación pero el servicio paró entre la recuperación y el arranque del
             // colector (no hubo transición true→false que observar), se finaliza aquí para que la nota
@@ -107,6 +153,8 @@ class NotesViewModel(
         val now = System.currentTimeMillis()
         // Reserva el slot antes de cualquier suspensión para ignorar dobles pulsaciones.
         currentNoteId = PLACEHOLDER_ID
+        // Una pregunta sin responder equivale a «Guardar solo el audio».
+        _uiState.update { it.copy(pendingQuestion = null) }
         startWaitJob = viewModelScope.launch {
             try {
                 val file = withContext(Dispatchers.IO) { RecordingStorage.newRecordingFile(context) }
@@ -122,7 +170,7 @@ class NotesViewModel(
                 currentNoteId = id
                 currentFile = file
                 recordingStartedAt = now
-                AudioRecordingService.start(context, file, template.displayName)
+                AudioRecordingService.start(context, file, id, template.displayName)
 
                 // El servicio puede fallar al preparar el micrófono (ocupado, permiso revocado...).
                 val started = withTimeoutOrNull(START_TIMEOUT_MS) {
@@ -180,6 +228,20 @@ class NotesViewModel(
         viewModelScope.launch { finalizeRecording() }
     }
 
+    /** Marca como importante el momento actual de la grabación. */
+    fun markImportant() {
+        if (runCatching { AudioRecordingService.mark(getApplication()) }.isFailure) {
+            postMessage("No se pudo marcar el momento. Inténtalo de nuevo.")
+        }
+    }
+
+    /** Quita la última marca. */
+    fun undoMark() {
+        if (runCatching { AudioRecordingService.undoMark(getApplication()) }.isFailure) {
+            postMessage("No se pudo deshacer la marca. Inténtalo de nuevo.")
+        }
+    }
+
     /**
      * Para el servicio sin tumbar la app: `startService` puede lanzar IllegalStateException
      * (p. ej. app en segundo plano). Devuelve si la orden se envió.
@@ -201,29 +263,35 @@ class NotesViewModel(
         startWaitJob = null
         try {
             stopTimer()
+            // Antes de esperar al cierre, para que la espera no cuente como grabación.
+            val elapsedMs = System.currentTimeMillis() - recordingStartedAt
             val recorderClosed = withTimeoutOrNull(STOP_TIMEOUT_MS) {
                 AudioRecordingService.isRecording.first { !it }
             } != null
-            val durationMs = System.currentTimeMillis() - recordingStartedAt
+            // Con timeout el servicio aún no sabe cómo ha ido el cierre.
+            val stopFailed = recorderClosed && AudioRecordingService.lastStopFailed
+            // La medida del servicio manda (es la que él guarda); la propia solo si no la conoce.
+            val durationMs = AudioRecordingService.lastDurationMs ?: elapsedMs
             val valid = waitForFile(file)
             if (!valid) {
-                // Grabación < 1 s: el servicio borra el archivo corrupto.
+                // Sin audio: grabación muy corta (el servicio borra el archivo) o que no llegó a guardarse.
                 if (discardCurrent(id, file)) {
-                    postMessage("La grabación era demasiado corta y se ha descartado.")
+                    postMessage(noAudioMessage(durationMs))
                 }
                 return
             }
-            val note = dao.getById(id)
-            if (note == null) {
+            if (dao.getById(id) == null) {
                 clearCurrent()
                 return
             }
-            dao.update(note.copy(status = NoteStatus.PENDING, durationMs = durationMs))
+            dao.finishRecording(id, durationMs, stopFailed)
             clearCurrent()
-            when (afterStopAction(recorderClosed, hasApiKey())) {
-                AfterStop.PROCESS -> process(id)
-                AfterStop.ASK_API_KEY ->
-                    postMessage("Grabación guardada. Configura tu API key en Ajustes para procesarla.")
+            when (afterStopAction(recorderClosed, stopFailed)) {
+                // Nada se envía a la IA hasta que el usuario elija «Crear nota».
+                AfterStop.ASK -> {
+                    val question = PendingQuestion(id, durationMs, AudioRecordingService.markers.value.size)
+                    _uiState.update { it.copy(pendingQuestion = question) }
+                }
                 // El .m4a puede no estar cerrado del todo: no se procesa solo; el usuario reintenta a mano.
                 AfterStop.KEEP_PENDING_UNCLOSED -> {
                     // Se recuerda qué archivo puede seguir escribiéndose para bloquear el reintento
@@ -231,6 +299,9 @@ class NotesViewModel(
                     unclosedFilePath = file.absolutePath
                     postMessage("Grabación guardada como pendiente. Si el audio está completo, reinténtala desde el historial.")
                 }
+                // Falló stop(): no se envía solo; el usuario decide si procesarla o borrarla.
+                AfterStop.KEEP_PENDING_DAMAGED ->
+                    postMessage("La grabación se ha guardado, pero puede estar dañada. Puedes intentar procesarla o borrarla.")
             }
         } finally {
             finalizing = false
@@ -323,6 +394,50 @@ class NotesViewModel(
 
     // endregion
 
+    // region Pregunta al parar
+
+    /** «Crear nota»: el único camino que procesa una grabación recién parada. */
+    fun createNote(id: Long) {
+        if (!closeQuestion(id)) return
+        viewModelScope.launch {
+            if (!hasApiKey()) {
+                postMessage("Grabación guardada. Configura tu API key en Ajustes para procesarla.")
+                return@launch
+            }
+            process(id)
+        }
+    }
+
+    /** «Guardar solo el audio» (también al tocar fuera o pulsar Atrás): la nota ya está en PENDING. */
+    fun keepAudioOnly(id: Long) {
+        closeQuestion(id)
+    }
+
+    /** Pide o cancela la confirmación de «Descartar». */
+    fun confirmDiscard(id: Long, confirming: Boolean) {
+        _uiState.update { state ->
+            val question = state.pendingQuestion?.takeIf { it.noteId == id } ?: return@update state
+            state.copy(pendingQuestion = question.copy(confirmingDiscard = confirming))
+        }
+    }
+
+    /** Descarte ya confirmado: borra la nota y su audio. */
+    fun discardRecording(id: Long) {
+        if (closeQuestion(id)) deleteNote(id)
+    }
+
+    /**
+     * Cierra la pregunta sobre la nota [id]. Devuelve false si ya no estaba abierta (doble toque),
+     * para que cada respuesta se atienda una sola vez.
+     */
+    private fun closeQuestion(id: Long): Boolean {
+        if (_uiState.value.pendingQuestion?.noteId != id) return false
+        _uiState.update { it.copy(pendingQuestion = null) }
+        return true
+    }
+
+    // endregion
+
     // region Procesamiento
 
     /**
@@ -400,6 +515,40 @@ class NotesViewModel(
 
     // endregion
 
+    // region Buscador
+
+    fun selectModeFilter(templateType: String?) {
+        _uiState.update { it.copy(modeFilter = templateType) }
+    }
+
+    fun clearSearch() {
+        searchQuery.clearText()
+        selectModeFilter(null)
+    }
+
+    /**
+     * Filtra fuera del main thread. `mapLatest` abandona la búsqueda anterior y espera a que acabe
+     * antes de empezar otra: un resultado viejo no pisa a uno nuevo.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun observeSearch() {
+        val search = NoteSearch()
+        combine(
+            snapshotFlow { searchQuery.text.toString() },
+            uiState.map { it.modeFilter }.distinctUntilChanged(),
+            uiState.map { it.notes }.distinctUntilChanged(),
+        ) { query, mode, notes -> NoteFilter(query, mode) to notes }
+            .mapLatest { (filter, notes) ->
+                withContext(Dispatchers.Default) {
+                    val ids = if (filter.isActive) search.matchingIds(notes, filter) { ensureActive() } else null
+                    SearchResult(filter, ids)
+                }
+            }
+            .collect { result -> _uiState.update { it.copy(searchResult = result) } }
+    }
+
+    // endregion
+
     // region Notas y exportación
 
     fun deleteNote(id: Long) {
@@ -413,12 +562,90 @@ class NotesViewModel(
             withContext(Dispatchers.IO) {
                 // El audio original (filesDir/recordings) y las copias temporales hechas al compartir.
                 File(note.filePath).delete()
-                val exports = File(getApplication<Application>().cacheDir, "exports")
-                val base = exportBaseName(note.title, note.createdAt)
-                File(exports, "$base.m4a").delete()
-                File(exports, "$base.md").delete()
+                deleteExports(exportBaseName(note.title, note.createdAt))
             }
         }
+    }
+
+    /**
+     * Guarda el título y el texto cambiados a mano; en una nota sin texto solo el título ([markdown]
+     * se ignora). Devuelve false, con un aviso, si no se ha guardado: la pantalla conserva el borrador.
+     */
+    suspend fun saveNoteEdit(id: Long, title: String, markdown: String?): Boolean {
+        return try {
+            val note = dao.getById(id)
+            if (note == null) {
+                postMessage("La nota ya no existe.")
+                return false
+            }
+            when (val edit = planEdit(note, title, markdown, id in _uiState.value.processingIds)) {
+                is NoteEdit.Rejected -> {
+                    postMessage(edit.reason)
+                    false
+                }
+                NoteEdit.Unchanged -> true
+                is NoteEdit.Save -> withContext(NonCancellable) {
+                    val saved = dao.updateContent(
+                        id, edit.title, edit.markdownContent, edit.editedByUser, note.markdownContent,
+                    ) > 0
+                    if (saved) {
+                        // Las copias compartidas con el nombre anterior ya no se borrarían con la nota.
+                        val oldBase = exportBaseName(note.title, note.createdAt)
+                        if (oldBase != exportBaseName(edit.title, note.createdAt)) {
+                            withContext(Dispatchers.IO) { deleteExports(oldBase) }
+                        }
+                    } else {
+                        postMessage("No se ha podido guardar: la nota ha cambiado o se está procesando.")
+                    }
+                    saved
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            postMessage("No se pudo guardar la nota.")
+            false
+        }
+    }
+
+    /** Empieza una edición con lo que la nota tiene ahora; descarta el borrador anterior. */
+    fun openEditor(id: Long) {
+        val note = _uiState.value.notes.firstOrNull { it.id == id } ?: return
+        _uiState.update { it.copy(editor = NoteEditorState(note)) }
+    }
+
+    /** Para la pantalla de edición: conserva el borrador al girar y lo crea si se ha perdido. */
+    fun ensureEditor(id: Long) {
+        if (_uiState.value.editor?.noteId != id) openEditor(id)
+    }
+
+    /** Guarda el borrador. Si no se puede, avisa y lo conserva. */
+    fun saveEditor() {
+        val editor = _uiState.value.editor ?: return
+        if (editor.saving) return // doble toque
+        editor.saving = true
+        viewModelScope.launch {
+            val note = runCatching { dao.getById(editor.noteId) }.getOrNull()
+            // Si ha llegado otro texto de la IA, guardar el borrador lo pisaría.
+            if (note != null && note.markdownContent != editor.originalMarkdown) {
+                postMessage("La nota ha cambiado mientras la editabas y no se ha guardado.")
+                editor.saving = false
+                return@launch
+            }
+            val markdown = if (editor.hasText) editor.text.text.toString() else null
+            if (saveNoteEdit(editor.noteId, editor.title.text.toString(), markdown)) {
+                editor.saved = true
+            } else {
+                editor.saving = false
+            }
+        }
+    }
+
+    /** Borra las copias temporales hechas al compartir. */
+    private fun deleteExports(baseName: String) {
+        val exports = File(getApplication<Application>().cacheDir, "exports")
+        File(exports, "$baseName.m4a").delete()
+        File(exports, "$baseName.md").delete()
     }
 
     /**
@@ -553,13 +780,59 @@ class NotesViewModel(
         internal fun canDiscardRecording(status: NoteStatus): Boolean = status == NoteStatus.RECORDING
 
         /**
-         * Qué hacer tras dejar la nota en PENDING. Si el servicio no confirmó el cierre del recorder
-         * (timeout de parada), el .m4a puede estar sin cerrar: no se procesa automáticamente.
+         * Qué hacer tras dejar la nota en PENDING; nunca se procesa sola. Si la grabación es válida
+         * se pregunta al usuario. No se pregunta si el servicio no confirmó el cierre del recorder
+         * (timeout de parada: el .m4a puede estar sin cerrar) ni si el cierre falló ([stopFailed]:
+         * el audio puede estar dañado), porque esos casos tienen su propio aviso.
          */
-        internal fun afterStopAction(recorderClosed: Boolean, hasApiKey: Boolean): AfterStop = when {
+        internal fun afterStopAction(recorderClosed: Boolean, stopFailed: Boolean): AfterStop = when {
             !recorderClosed -> AfterStop.KEEP_PENDING_UNCLOSED
-            hasApiKey -> AfterStop.PROCESS
-            else -> AfterStop.ASK_API_KEY
+            stopFailed -> AfterStop.KEEP_PENDING_DAMAGED
+            else -> AfterStop.ASK
+        }
+
+        /** Aviso cuando no queda audio: solo se achaca a la duración si de verdad fue muy corta. */
+        internal fun noAudioMessage(recordedMs: Long): String =
+            if (AudioRecordingService.isTooShortToKeep(recordedMs)) {
+                "La grabación era demasiado corta y se ha descartado."
+            } else {
+                "No se pudo guardar la grabación."
+            }
+
+        /**
+         * Decide qué se guarda al editar. Con texto, el título del campo manda y se copia en la línea
+         * `titulo:`; si el campo no cambia y esa línea sí, el título pasa a ser el del texto.
+         */
+        internal fun planEdit(note: NoteEntity, title: String, markdown: String?, processingQueued: Boolean): NoteEdit {
+            if (note.status == NoteStatus.RECORDING) {
+                return NoteEdit.Rejected("No se puede editar la nota mientras se graba.")
+            }
+            if (processingQueued || note.status == NoteStatus.PROCESSING) {
+                return NoteEdit.Rejected("No se puede editar la nota mientras se procesa.")
+            }
+            var newTitle = title.replace(Regex("[\\r\\n]+"), " ").trim()
+            if (newTitle.isEmpty()) return NoteEdit.Rejected("El título no puede estar vacío.")
+            val titleChanged = newTitle != note.title.trim()
+            if (!titleChanged) newTitle = note.title
+
+            val oldText = note.markdownContent
+            if (oldText.isNullOrBlank()) {
+                // Solo audio: el título cambia sin marcarla como editada; al procesarla lo pondrá la IA.
+                return if (titleChanged) NoteEdit.Save(newTitle, oldText, note.editedByUser) else NoteEdit.Unchanged
+            }
+            var newText = markdown.orEmpty()
+            if (newText.isBlank()) return NoteEdit.Rejected("El texto no puede estar vacío.")
+            if (titleChanged) {
+                newText = PromptTemplates.replaceTitle(newText, newTitle)
+            } else {
+                val textTitle = PromptTemplates.extractTitle(newText)
+                if (textTitle != null && textTitle != PromptTemplates.extractTitle(oldText)) newTitle = textTitle
+            }
+            return if (newTitle == note.title && newText == oldText) {
+                NoteEdit.Unchanged
+            } else {
+                NoteEdit.Save(newTitle, newText, editedByUser = true)
+            }
         }
 
         internal fun maskKey(key: String): String =

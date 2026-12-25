@@ -17,12 +17,16 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 
 - Graba en segundo plano (pantalla bloqueada o con otra app abierta) en `.m4a` (AAC, mono, 16 kHz, 64 kbps), pensado para sesiones de 45–60 minutos o más.
 - Guarda siempre el audio en el móvil **antes** de subir nada. Si falla la red, puedes reintentar sin perder la grabación.
+- **Momentos importantes:** mientras grabas, toca **Importante** (en la app o en la notificación) cuando oigas algo que no quieres perder. La nota destaca ese tramo con ⭐ en su sitio, y desde el detalle puedes volver a escucharlo.
+- **Tú decides al parar:** la app pregunta si quieres crear la nota, guardar solo el audio o descartar la grabación. No se envía nada hasta que tú lo pides; si guardas solo el audio, puedes crear la nota más tarde.
 - Cuatro modos, cada uno con su plantilla de salida:
   - **Conferencia**: resumen, desarrollo detallado por temas, glosario y puntos importantes.
   - **Reunión**: acta con acuerdos y tareas pendientes.
   - **Conversación**: diálogo por personas.
   - **Transcripción**: texto completo con marcas de tiempo.
 - Cada nota lleva frontmatter YAML y un título automático. Puedes verla, copiarla o compartirla como `.md` (o compartir el audio).
+- **Editar:** corrige el título y el texto en Markdown de una nota (en una que es solo audio, el título). Si vuelves a procesar una nota que has editado, la app avisa antes de que se pierdan los cambios.
+- **Buscar y filtrar:** busca por palabras en el título y el texto, sin importar mayúsculas ni tildes, y filtra por modo.
 - Historial con tamaño del audio y borrado de varias notas a la vez.
 
 ## Privacidad
@@ -37,7 +41,7 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 1. Descarga el APK desde la sección [Releases](../../releases).
 2. Ábrelo en el móvil y permite instalar apps de orígenes desconocidos.
 3. Consigue una API Key en [Google AI Studio](https://aistudio.google.com/apikey) y pégala en **Ajustes**.
-4. Elige un modo y pulsa Grabar.
+4. Elige un modo y pulsa Grabar. Al parar, elige **Crear nota**.
 
 Requiere Android 9 (API 28) o superior.
 

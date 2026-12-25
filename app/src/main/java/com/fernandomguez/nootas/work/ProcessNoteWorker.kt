@@ -21,6 +21,7 @@ import com.fernandomguez.nootas.R
 import com.fernandomguez.nootas.data.local.AppDatabase
 import com.fernandomguez.nootas.data.local.NoteStatus
 import com.fernandomguez.nootas.data.local.SecurePreferences
+import com.fernandomguez.nootas.data.local.parseMarkers
 import com.fernandomguez.nootas.data.remote.AudioProcessor
 import com.fernandomguez.nootas.data.remote.NoteTemplate
 import com.fernandomguez.nootas.data.remote.ProcessorProvider
@@ -91,24 +92,24 @@ class ProcessNoteWorker(
         val file = File(note.filePath)
         val fileOk = withContext(Dispatchers.IO) { file.isFile && file.length() > 0 }
         if (!fileOk) {
-            dao.update(note.copy(status = NoteStatus.ERROR, errorMessage = "El archivo de audio no existe o está vacío."))
+            dao.updateStatus(noteId, NoteStatus.ERROR, "El archivo de audio no existe o está vacío.")
             return Result.success(outcome(false, "El audio de la nota no existe o está vacío."))
         }
         val apiKey = withContext(Dispatchers.IO) { runCatching { SecurePreferences(applicationContext).getApiKey() }.getOrNull() }
         if (apiKey.isNullOrBlank()) {
-            dao.update(note.copy(status = NoteStatus.PENDING))
+            dao.updateStatus(noteId, NoteStatus.PENDING, note.errorMessage)
             return Result.success(outcome(false, "Configura tu API key en Ajustes para procesar la nota."))
         }
         val template = NoteTemplate.entries.firstOrNull { it.name == note.templateType } ?: NoteTemplate.CLASS
-        dao.update(note.copy(status = NoteStatus.PROCESSING, errorMessage = null))
+        dao.updateStatus(noteId, NoteStatus.PROCESSING, null)
 
         val result = try {
-            processor.processAudio(file, template, apiKey)
+            processor.processAudio(file, template, apiKey, parseMarkers(note.markersMs))
         } catch (e: CancellationException) {
             // El sistema detuvo la tarea (p. ej. se fue la red): vuelve a PENDING y WorkManager la relanzará.
             withContext(NonCancellable) {
                 dao.getById(noteId)?.takeIf { it.status == NoteStatus.PROCESSING }
-                    ?.let { dao.update(it.copy(status = NoteStatus.PENDING)) }
+                    ?.let { dao.updateStatus(noteId, NoteStatus.PENDING, it.errorMessage) }
             }
             throw e
         } catch (e: Exception) {
@@ -121,7 +122,15 @@ class ProcessNoteWorker(
                 // El título lo pone la IA (`titulo:` del frontmatter); si no viene, se queda el de la grabación.
                 val title = PromptTemplates.extractTitle(markdown) ?: current.title
                 dao.update(
-                    current.copy(status = NoteStatus.COMPLETED, title = title, markdownContent = markdown, errorMessage = null),
+                    // Si la IA ha podido procesar el audio, deja de estar bajo sospecha.
+                    current.copy(
+                        status = NoteStatus.COMPLETED,
+                        title = title,
+                        markdownContent = markdown,
+                        errorMessage = null,
+                        audioMayBeDamaged = false,
+                        editedByUser = false,
+                    ),
                 )
                 Result.success(outcome(true, "Nota procesada: $title"))
             },
@@ -129,10 +138,10 @@ class ProcessNoteWorker(
                 val detail = ErrorSummary.detail(e, apiKey)
                 if (isNetworkProblem(e) && runAttemptCount < MAX_NETWORK_ATTEMPTS) {
                     // Sin red a mitad: queda pendiente y se reintenta sola cuando vuelva la conexión.
-                    dao.update(current.copy(status = NoteStatus.PENDING, errorMessage = detail))
+                    dao.updateStatus(noteId, NoteStatus.PENDING, detail)
                     Result.retry()
                 } else {
-                    dao.update(current.copy(status = NoteStatus.ERROR, errorMessage = detail))
+                    dao.updateStatus(noteId, NoteStatus.ERROR, detail)
                     Result.success(outcome(false, ErrorSummary.summarize(detail)))
                 }
             },

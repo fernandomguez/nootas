@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -15,6 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,9 +50,25 @@ private val speeds = listOf(1f, 1.5f, 2f)
 
 private fun speedLabel(speed: Float): String = if (speed == 1f) "1×" else "${speed.toString().removeSuffix(".0")}×"
 
+/** Cuánto antes de la marca empieza a sonar: el toque suele llegar tarde. */
+private const val MARKER_LEAD_MS = 5_000L
+
+/**
+ * Posición a la que saltar para escuchar la marca [markerMs]: 5 s antes y nunca por debajo de 0.
+ * Si la marca queda después del final del audio, suenan sus últimos 5 s. Con [durationMs] a 0 (desconocida) no se recorta.
+ */
+internal fun markerStartMs(markerMs: Long, durationMs: Long): Long {
+    val marker = if (durationMs > 0) minOf(markerMs, durationMs) else markerMs
+    return (marker - MARKER_LEAD_MS).coerceAtLeast(0)
+}
+
+/** Una sola marca por segundo, para no pintar dos botones con el mismo minuto. */
+internal fun markerButtons(markers: List<Long>): List<Long> = markers.distinctBy { it / 1000 }
+
 /**
  * Reproductor del `.m4a` guardado en el dispositivo: reproducir/pausar, barra para saltar
  * y velocidad (1×, 1,5×, 2×) para repasar clases largas. Se pausa al salir de la app.
+ * Si la nota tiene momentos marcados ([markers], en ms), cada uno se puede escuchar con un toque.
  */
 @Composable
 fun AudioPlayerPanel(
@@ -56,6 +76,7 @@ fun AudioPlayerPanel(
     recordedDurationMs: Long,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    markers: List<Long> = emptyList(),
 ) {
     val available = remember(filePath) { File(filePath).let { it.isFile && it.length() > 0 } }
     if (!available) {
@@ -138,6 +159,16 @@ fun AudioPlayerPanel(
         }
     }
 
+    fun playFrom(markerMs: Long) {
+        val mp = player ?: return
+        val target = markerStartMs(markerMs, durationMs.toLong()).toInt()
+        mp.seekTo(target) // también vale cuando el audio ya había terminado
+        positionMs = target
+        if (!mp.isPlaying) mp.start()
+        applySpeed(mp)
+        isPlaying = true
+    }
+
     if (failed) {
         GlassPanel(modifier.fillMaxWidth(), contentPadding = 16.dp) {
             Text(
@@ -206,6 +237,23 @@ fun AudioPlayerPanel(
                 modifier = Modifier.semantics { contentDescription = "Velocidad ${speedLabel(speed)}" },
             ) {
                 Text(speedLabel(speed), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        if (markers.isNotEmpty()) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                markerButtons(markers).forEach { marker ->
+                    val time = formatElapsed(marker)
+                    AssistChip(
+                        onClick = { playFrom(marker) },
+                        enabled = player != null,
+                        label = { Text(time, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
+                        },
+                        colors = AssistChipDefaults.assistChipColors(leadingIconContentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.semantics { contentDescription = "Escuchar el momento marcado en $time" },
+                    )
+                }
             }
         }
         // Compartir el audio (WhatsApp, Drive, correo...): tras pausar, para no seguir sonando de fondo.

@@ -1,5 +1,6 @@
 package com.fernandomguez.nootas.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -19,4 +20,13 @@ data class NoteEntity(
     /** Epoch en milisegundos. */
     val createdAt: Long,
     val durationMs: Long = 0,
+    /** El cierre de la grabación falló: el `.m4a` podría no reproducirse. */
+    @ColumnInfo(defaultValue = "0")
+    val audioMayBeDamaged: Boolean = false,
+    /** Momentos importantes: ms desde el inicio de la grabación, separados por comas. Ver `parseMarkers`. */
+    @ColumnInfo(defaultValue = "")
+    val markersMs: String = "",
+    /** El título o el texto se han cambiado a mano desde la última respuesta de la IA. */
+    @ColumnInfo(defaultValue = "0")
+    val editedByUser: Boolean = false,
 )

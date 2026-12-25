@@ -178,7 +178,7 @@ private fun SavedKeyCard(maskedApiKey: String?, onAddNew: () -> Unit, onClear: (
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Todo listo: tus grabaciones se procesarán con esta clave.",
+            "Todo listo: esta clave se usará cuando pidas crear una nota.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

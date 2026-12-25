@@ -7,5 +7,11 @@ import java.io.File
  * nunca la implementación concreta (Gemini u otra).
  */
 interface AudioProcessor {
-    suspend fun processAudio(audioFile: File, template: NoteTemplate, apiKey: String): Result<String>
+    /** [markersMs]: momentos que el usuario marcó como importantes, en milisegundos desde el inicio. */
+    suspend fun processAudio(
+        audioFile: File,
+        template: NoteTemplate,
+        apiKey: String,
+        markersMs: List<Long> = emptyList(),
+    ): Result<String>
 }
