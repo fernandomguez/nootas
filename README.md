@@ -14,6 +14,16 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 
 *Las notas de las capturas son inventadas.*
 
+## Novedades de la 0.2.0
+
+- **Momentos importantes:** márcalos mientras grabas y la nota los destaca con ⭐.
+- **Tú decides al parar:** crear la nota, guardar solo el audio o descartar.
+- **Edición:** corrige el título y el texto de tus notas.
+- **Buscador** y filtro por modo.
+- **Tablas y listas numeradas** en las notas.
+
+Qué traía cada versión, en el [historial de cambios](CHANGELOG.md).
+
 ## Cómo funciona
 
 1. **Elige un modo** y pulsa Grabar. Puedes bloquear la pantalla o usar otras apps.
