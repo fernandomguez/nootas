@@ -14,15 +14,33 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 
 *Las notas de las capturas son inventadas.*
 
-## Novedades de la 0.2.0
+## Novedades
+
+<details open>
+<summary><strong>0.2.0</strong> · 25 de diciembre de 2026</summary>
 
 - **Momentos importantes:** márcalos mientras grabas y la nota los destaca con ⭐.
 - **Tú decides al parar:** crear la nota, guardar solo el audio o descartar.
 - **Edición:** corrige el título y el texto de tus notas.
 - **Buscador** y filtro por modo.
 - **Tablas y listas numeradas** en las notas.
+- **Pantalla de grabar estable:** nada se mueve al empezar, y un doble toque no corta la grabación.
 
-Qué traía cada versión, en el [historial de cambios](CHANGELOG.md).
+</details>
+
+<details>
+<summary><strong>0.1.0</strong> · 2 de diciembre de 2026 · Primera versión</summary>
+
+- **Grabación larga en segundo plano**, con la pantalla bloqueada o desde otra app.
+- **Cuatro modos:** Conferencia, Reunión, Conversación y Transcripción.
+- **Notas en Markdown** con título automático, creadas con Gemini y tu propia clave.
+- **El audio, a salvo:** se guarda en el móvil antes de subir nada, y puedes reintentar si falla la red.
+- **Copiar y compartir** la nota como `.md`, o compartir el audio.
+- **Historial** con el tamaño de cada audio y borrado de varias notas a la vez.
+
+</details>
+
+Todos los detalles, en el [historial de cambios](CHANGELOG.md).
 
 ## Cómo funciona
 
