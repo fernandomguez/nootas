@@ -1,7 +1,14 @@
 package com.fernandomguez.nootas.ui.screens
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.mutableStateListOf
@@ -14,15 +21,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
@@ -33,6 +46,8 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,24 +57,48 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fernandomguez.nootas.data.local.NoteEntity
 import com.fernandomguez.nootas.data.local.NoteStatus
+import com.fernandomguez.nootas.data.remote.NoteTemplate
 import com.fernandomguez.nootas.ui.theme.GlassPanel
 import com.fernandomguez.nootas.ui.theme.LargeTitle
 import com.fernandomguez.nootas.ui.theme.LocalFloatingBarInset
 import com.fernandomguez.nootas.ui.theme.glass
+import com.fernandomguez.nootas.ui.viewmodel.NoteFilter
+import com.fernandomguez.nootas.ui.viewmodel.SearchResult
+import com.fernandomguez.nootas.ui.viewmodel.idsToDelete
+import com.fernandomguez.nootas.ui.viewmodel.needsReprocessConfirmation
+
+/** Por debajo de esta altura (clase compacta de Material) la cabecera no se queda fija. */
+private const val COMPACT_HEIGHT_DP = 480
 
 @Composable
 fun HistoryScreen(
     notes: List<NoteEntity>,
     processingIds: Set<Long>,
+    searchQuery: TextFieldState,
+    modeFilter: String?,
+    searchResult: SearchResult,
+    onSelectMode: (String?) -> Unit,
+    onClearSearch: () -> Unit,
     onOpenNote: (Long) -> Unit,
     onStartRecording: () -> Unit,
     onRetry: (Long) -> Unit,
@@ -68,58 +107,183 @@ fun HistoryScreen(
     var pendingDelete by remember { mutableStateOf<NoteEntity?>(null) }
     var selecting by remember { mutableStateOf(false) }
     var confirmBulk by remember { mutableStateOf(false) }
+    // Solo el id, para que el aviso sobreviva a un giro.
+    var pendingReprocessId by rememberSaveable { mutableStateOf<Long?>(null) }
     val selected = remember { mutableStateListOf<Long>() }
     fun isSelectable(n: NoteEntity) = n.status != NoteStatus.RECORDING && n.id !in processingIds
-    // Si una nota desaparece o empieza a procesarse, sale de la selección.
-    LaunchedEffect(notes, processingIds) {
-        val valid = notes.filter { isSelectable(it) }.map { it.id }.toSet()
-        selected.retainAll(valid)
+    val filter = NoteFilter(searchQuery.text.toString(), modeFilter)
+    // Mientras no llega el resultado de lo último escrito, se sigue viendo el anterior.
+    val pending = filter.isActive && searchResult.filter != filter
+    val visibleIds = searchResult.ids.takeIf { filter.isActive }
+    val visible = remember(notes, visibleIds) {
+        if (visibleIds == null) notes else notes.filter { it.id in visibleIds }
+    }
+    val selectableIds = visible.filter { isSelectable(it) }.map { it.id }
+    // Lo que se puede borrar ahora mismo: nunca una nota que no esté a la vista.
+    val deletable = idsToDelete(selected, selectableIds, pending)
+    // Si una nota desaparece, deja de verse o empieza a procesarse, sale de la selección.
+    LaunchedEffect(selectableIds) {
+        selected.retainAll(selectableIds.toSet())
+    }
+    LaunchedEffect(notes.isEmpty()) {
         if (notes.isEmpty()) selecting = false
     }
-    val bottomInset = LocalFloatingBarInset.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun hideKeyboard() {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+    // La cápsula queda debajo del teclado: con él abierto, el hueco es el del teclado.
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val bottomInset = maxOf(LocalFloatingBarInset.current, imeBottom + 16.dp)
 
-    Column(Modifier.fillMaxSize()) {
+    // Con poca altura (horizontal), título, buscador y chips se desplazan con la lista.
+    val compact = LocalConfiguration.current.screenHeightDp < COMPACT_HEIGHT_DP
+
+    // Al girar, el buscador recupera el foco (y el teclado) si lo tenía. Se guarda la orientación
+    // para no reabrirlo al volver de otra pestaña.
+    val orientation = LocalConfiguration.current.orientation
+    var focusedInOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
+    var refocusSearch by remember {
+        mutableStateOf(focusedInOrientation != null && focusedInOrientation != orientation)
+    }
+    val searchFocus = remember { FocusRequester() }
+    val activity = LocalActivity.current
+
+    val title: @Composable () -> Unit = {
         LargeTitle(
             title = "Notas",
-            subtitle = when (notes.size) {
-                0 -> null
-                1 -> "1 grabación"
-                else -> "${notes.size} grabaciones"
+            subtitle = when {
+                notes.isEmpty() -> null
+                else -> {
+                    val total = if (notes.size == 1) "1 grabación" else "${notes.size} grabaciones"
+                    if (visibleIds == null) total else "${visible.size} de $total"
+                }
             },
         )
-
-        if (notes.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                if (selecting) {
-                    TextButton(onClick = { selecting = false; selected.clear() }) { Text("Cancelar") }
-                    Text("${selected.size} seleccionadas", style = MaterialTheme.typography.labelLarge)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val all = notes.filter { isSelectable(it) }.map { it.id }
-                        TextButton(onClick = {
-                            if (selected.size == all.size) selected.clear()
-                            else { selected.clear(); selected.addAll(all) }
-                        }) { Text(if (selected.size == all.size && all.isNotEmpty()) "Ninguna" else "Todas") }
-                        IconButton(onClick = { confirmBulk = true }, enabled = selected.isNotEmpty()) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = "Borrar seleccionadas",
-                                tint = if (selected.isNotEmpty()) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            )
-                        }
-                    }
-                } else {
-                    Spacer(Modifier.size(1.dp))
-                    TextButton(onClick = { selecting = true }) { Text("Seleccionar") }
-                }
+    }
+    val searchAndFilter: @Composable () -> Unit = {
+        SearchBar(
+            searchQuery,
+            onSearch = ::hideKeyboard,
+            modifier = Modifier
+                .focusRequester(searchFocus)
+                .onFocusChanged {
+                    // Al destruirse por el giro también «pierde» el foco: eso no cuenta.
+                    if (it.isFocused) focusedInOrientation = orientation
+                    else if (activity?.isChangingConfigurations != true) focusedInOrientation = null
+                },
+        )
+        LaunchedEffect(Unit) {
+            if (refocusSearch) {
+                refocusSearch = false
+                searchFocus.requestFocus()
             }
         }
+        ModeFilter(modeFilter, onSelectMode)
+    }
+    val showSelectionRow = visible.isNotEmpty() || (selecting && notes.isNotEmpty())
+    val selectionRow: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (selecting) {
+                TextButton(onClick = { selecting = false; selected.clear() }) { Text("Cancelar") }
+                Text("${deletable.size} seleccionadas", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val allSelected = selectableIds.isNotEmpty() && deletable.size == selectableIds.size
+                    TextButton(
+                        onClick = {
+                            selected.clear()
+                            if (!allSelected) selected.addAll(selectableIds)
+                        },
+                        enabled = !pending && selectableIds.isNotEmpty(),
+                    ) { Text(if (allSelected) "Ninguna" else "Todas") }
+                    IconButton(onClick = { confirmBulk = true }, enabled = deletable.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Borrar seleccionadas",
+                            tint = if (deletable.isNotEmpty()) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.size(1.dp))
+                TextButton(onClick = { selecting = true }) { Text("Seleccionar") }
+            }
+        }
+    }
+    val clearSearch = {
+        hideKeyboard()
+        onClearSearch()
+    }
+    val noteRow: @Composable (NoteEntity) -> Unit = { note ->
+        NoteRow(
+            note = note,
+            isProcessing = note.id in processingIds,
+            selecting = selecting,
+            selectable = isSelectable(note),
+            checked = note.id in selected,
+            onToggle = {
+                if (note.id in selected) selected.remove(note.id) else selected.add(note.id)
+            },
+            onLongPress = {
+                if (isSelectable(note)) {
+                    selecting = true
+                    if (note.id !in selected) selected.add(note.id)
+                }
+            },
+            onClick = {
+                hideKeyboard()
+                onOpenNote(note.id)
+            },
+            onRetry = {
+                if (needsReprocessConfirmation(note)) pendingReprocessId = note.id else onRetry(note.id)
+            },
+            onDelete = { pendingDelete = note },
+        )
+    }
 
-        if (notes.isEmpty()) {
+    Column(Modifier.fillMaxSize().then(if (compact) Modifier.statusBarsPadding() else Modifier)) {
+        if (!compact) {
+            title()
+            if (notes.isNotEmpty()) searchAndFilter()
+        }
+        // Seleccionando queda siempre fija, para no perder «Cancelar» ni el borrado.
+        if (showSelectionRow && (!compact || selecting)) selectionRow()
+
+        if (compact) {
+            // La cabecera va en la misma lista en todos los estados: así el buscador conserva el foco.
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomInset),
+            ) {
+                item(key = "title") { title() }
+                if (notes.isNotEmpty()) {
+                    item(key = "search") { Column { searchAndFilter() } }
+                }
+                if (showSelectionRow && !selecting) {
+                    item(key = "select") { selectionRow() }
+                }
+                if (notes.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyPanel(onStartRecording, Modifier.padding(horizontal = 20.dp))
+                    }
+                } else if (visible.isEmpty()) {
+                    item(key = "noResults") {
+                        NoResultsPanel(clearSearch, Modifier.padding(horizontal = 20.dp))
+                    }
+                } else {
+                    items(visible, key = { it.id }) { note ->
+                        Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { noteRow(note) }
+                    }
+                }
+            }
+        } else if (notes.isEmpty()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -127,35 +291,19 @@ fun HistoryScreen(
                     .padding(bottom = bottomInset),
                 contentAlignment = Alignment.Center,
             ) {
-                GlassPanel(Modifier.fillMaxWidth(), contentPadding = 28.dp) {
-                    Box(
-                        Modifier
-                            .size(64.dp)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape)
-                            .align(Alignment.CenterHorizontally),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Aún no hay grabaciones",
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        "Graba una clase y aquí aparecerá su nota.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(20.dp))
-                    Button(onClick = onStartRecording, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Grabar")
-                    }
-                }
+                EmptyPanel(onStartRecording)
+            }
+        } else if (visible.isEmpty()) {
+            // Con scroll: con el teclado abierto puede no caber.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = bottomInset)
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                NoResultsPanel(clearSearch)
             }
         } else {
             LazyColumn(
@@ -163,27 +311,7 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomInset),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(notes, key = { it.id }) { note ->
-                    NoteRow(
-                        note = note,
-                        isProcessing = note.id in processingIds,
-                        selecting = selecting,
-                        selectable = isSelectable(note),
-                        checked = note.id in selected,
-                        onToggle = {
-                            if (note.id in selected) selected.remove(note.id) else selected.add(note.id)
-                        },
-                        onLongPress = {
-                            if (isSelectable(note)) {
-                                selecting = true
-                                if (note.id !in selected) selected.add(note.id)
-                            }
-                        },
-                        onClick = { onOpenNote(note.id) },
-                        onRetry = { onRetry(note.id) },
-                        onDelete = { pendingDelete = note },
-                    )
-                }
+                items(visible, key = { it.id }) { note -> noteRow(note) }
             }
         }
     }
@@ -191,17 +319,34 @@ fun HistoryScreen(
     if (confirmBulk) {
         AlertDialog(
             onDismissRequest = { confirmBulk = false },
-            title = { Text("Borrar ${selected.size} notas") },
+            title = { Text("Borrar ${deletable.size} notas") },
             text = { Text("Se borrarán las notas seleccionadas y sus audios. Esta acción no se puede deshacer.") },
             confirmButton = {
-                TextButton(onClick = {
-                    selected.toList().forEach(onDelete)
-                    selected.clear()
-                    selecting = false
-                    confirmBulk = false
-                }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    onClick = {
+                        // Se vuelve a comprobar al confirmar qué está a la vista.
+                        val stillPending = NoteFilter(searchQuery.text.toString(), modeFilter)
+                            .let { it.isActive && it != searchResult.filter }
+                        idsToDelete(selected, selectableIds, stillPending).forEach(onDelete)
+                        selected.clear()
+                        selecting = false
+                        confirmBulk = false
+                    },
+                    enabled = deletable.isNotEmpty(),
+                ) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmBulk = false }) { Text("Cancelar") } },
+        )
+    }
+
+    notes.find { it.id == pendingReprocessId && it.id !in processingIds }?.let { note ->
+        ReprocessConfirmDialog(
+            noteTitle = note.title,
+            onConfirm = {
+                pendingReprocessId = null
+                onRetry(note.id)
+            },
+            onDismiss = { pendingReprocessId = null },
         )
     }
 
@@ -218,6 +363,116 @@ fun HistoryScreen(
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancelar") } },
         )
+    }
+}
+
+@Composable
+private fun SearchBar(query: TextFieldState, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(
+        state = query,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        placeholder = { Text("Buscar en las notas") },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = if (query.text.isEmpty()) null else {
+            {
+                IconButton(onClick = { query.edit { replace(0, length, "") } }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Borrar búsqueda")
+                }
+            }
+        },
+        lineLimits = TextFieldLineLimits.SingleLine,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        onKeyboardAction = { onSearch() },
+        shape = MaterialTheme.shapes.large,
+    )
+}
+
+@Composable
+private fun ModeFilter(selected: String?, onSelect: (String?) -> Unit) {
+    val scroll = rememberScrollState()
+    val sidePadding = with(LocalDensity.current) { 20.dp.roundToPx() }
+    // Posición horizontal de cada chip dentro de la fila.
+    val bounds = remember { mutableMapOf<String?, IntRange>() }
+    fun chip(key: String?) = Modifier.onPlaced {
+        val x = it.positionInParent().x.toInt()
+        bounds[key] = x..(x + it.size.width)
+    }
+    // El elegido queda a la vista (p. ej. «Todas» al quitar el filtro). Solo mueve la fila, no la lista.
+    LaunchedEffect(selected, scroll.viewportSize) {
+        val range = bounds[selected] ?: return@LaunchedEffect
+        if (range.first + sidePadding < scroll.value) {
+            scroll.animateScrollTo(range.first)
+        } else if (range.last + sidePadding > scroll.value + scroll.viewportSize) {
+            scroll.animateScrollTo(range.last + 2 * sidePadding - scroll.viewportSize)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selected == null,
+            onClick = { onSelect(null) },
+            label = { Text("Todas") },
+            modifier = chip(null),
+        )
+        NoteTemplate.entries.forEach { template ->
+            FilterChip(
+                selected = selected == template.name,
+                onClick = { onSelect(template.name) },
+                label = { Text(template.displayName) },
+                modifier = chip(template.name),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyPanel(onStartRecording: () -> Unit, modifier: Modifier = Modifier) {
+    GlassPanel(modifier.fillMaxWidth(), contentPadding = 28.dp) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape)
+                .align(Alignment.CenterHorizontally),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Aún no hay grabaciones",
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Graba una clase y aquí aparecerá su nota.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onStartRecording, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Grabar")
+        }
+    }
+}
+
+@Composable
+private fun NoResultsPanel(onClear: () -> Unit, modifier: Modifier = Modifier) {
+    GlassPanel(modifier.fillMaxWidth().padding(top = 16.dp), contentPadding = 28.dp) {
+        Text(
+            "Ninguna nota coincide",
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onClear, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Quitar búsqueda y filtro")
+        }
     }
 }
 

@@ -131,7 +131,12 @@ class GeminiAudioProcessor(
         }
     }
 
-    override suspend fun processAudio(audioFile: File, template: NoteTemplate, apiKey: String): Result<String> =
+    override suspend fun processAudio(
+        audioFile: File,
+        template: NoteTemplate,
+        apiKey: String,
+        markersMs: List<Long>,
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             // resetInterrupted puede devolver a PENDING notas con el .m4a borrado o vacío: validar antes de subir.
             if (!audioFile.isFile || audioFile.length() == 0L) {
@@ -147,7 +152,8 @@ class GeminiAudioProcessor(
                 if (uploaded.state != "ACTIVE") {
                     waitUntilActive(uploaded.name, apiKey)
                 }
-                val markdown = generateWithRetryAndFallback(uploaded.uri, template, apiKey)
+                val systemPrompt = PromptTemplates.getSystemPrompt(template, markersMs)
+                val markdown = generateWithRetryAndFallback(uploaded.uri, systemPrompt, apiKey)
                 Result.success(markdown)
             } catch (e: CancellationException) {
                 throw e
@@ -254,7 +260,7 @@ class GeminiAudioProcessor(
      * modelo principal sigue sin responder o ya no existe (404), prueba con modelos de reserva.
      * Si todo falla, lanza el último error (el resumen para el usuario se hace en la UI).
      */
-    private suspend fun generateWithRetryAndFallback(fileUri: String, template: NoteTemplate, apiKey: String): String {
+    private suspend fun generateWithRetryAndFallback(fileUri: String, systemPrompt: String, apiKey: String): String {
         val tried = mutableSetOf<String>()
         var lastError: IOException? = null
         var candidates = listOf(MODEL_NAME)
@@ -264,7 +270,7 @@ class GeminiAudioProcessor(
                 if (!tried.add(model)) continue
                 for (attempt in 0..RETRY_DELAYS_MS.size) {
                     try {
-                        return generateStructuredNotes(model, fileUri, template, apiKey)
+                        return generateStructuredNotes(model, fileUri, systemPrompt, apiKey)
                     } catch (e: GenerateHttpException) {
                         lastError = e
                         // Cuota a cero en el plan gratuito o diaria agotada: esperar no sirve, se salta de modelo.
@@ -299,10 +305,10 @@ class GeminiAudioProcessor(
         }
     }
 
-    private fun generateStructuredNotes(model: String, fileUri: String, template: NoteTemplate, apiKey: String): String {
+    private fun generateStructuredNotes(model: String, fileUri: String, systemPrompt: String, apiKey: String): String {
         val payload = JSONObject().apply {
             put("system_instruction", JSONObject().apply {
-                put("parts", JSONArray().apply { put(JSONObject().put("text", PromptTemplates.getSystemPrompt(template))) })
+                put("parts", JSONArray().apply { put(JSONObject().put("text", systemPrompt)) })
             })
             put("contents", JSONArray().apply {
                 put(JSONObject().apply {

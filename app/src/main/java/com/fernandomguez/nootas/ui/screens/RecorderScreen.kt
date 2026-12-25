@@ -14,6 +14,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.unit.Dp
@@ -44,11 +48,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -61,6 +67,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -87,6 +95,8 @@ fun RecorderScreen(
     onSelectTemplate: (NoteTemplate) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
+    onMarkImportant: () -> Unit,
+    onUndoMark: () -> Unit,
     onPermissionDenied: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -144,11 +154,21 @@ fun RecorderScreen(
                 ApiKeyBanner(onOpenSettings = onOpenSettings)
             }
 
-            TemplatePicker(
-                selected = selected,
-                enabled = !state.isRecording,
-                onSelect = onSelectTemplate,
-            )
+            // Grabando no se puede cambiar de modo (el panel ya dice cuál es): su hueco lo ocupa
+            // «Importante». Mismo alto, para que el botón de parar no se mueva.
+            if (state.isRecording) {
+                ImportantMarker(
+                    markers = state.markers,
+                    onMark = onMarkImportant,
+                    onUndo = onUndoMark,
+                )
+            } else {
+                TemplatePicker(
+                    selected = selected,
+                    enabled = true,
+                    onSelect = onSelectTemplate,
+                )
+            }
 
             GlassPanel(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,6 +214,81 @@ fun RecorderScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+        }
+    }
+}
+
+/**
+ * Botón «Importante» con el contador de marcas y, debajo, la última marca con «Deshacer».
+ * La línea de la marca reserva su alto aunque esté vacía.
+ */
+@Composable
+private fun ImportantMarker(
+    markers: List<Long>,
+    onMark: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val count = markers.size
+    val description = when (count) {
+        0 -> "Marcar momento importante"
+        1 -> "Marcar momento importante. 1 marcado"
+        else -> "Marcar momento importante. $count marcados"
+    }
+    Column(
+        // El alto de la rejilla de modos.
+        modifier = Modifier.fillMaxWidth().heightIn(min = 114.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .glass(CircleShape, fill = scheme.primary.copy(alpha = 0.24f))
+                .border(1.5.dp, scheme.primary.copy(alpha = 0.7f), CircleShape)
+                .clickable(role = Role.Button, onClick = onMark)
+                .semantics { contentDescription = description }
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Rounded.Star, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Importante", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+            if (count > 0) {
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .background(scheme.primary, CircleShape)
+                        .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("$count", style = MaterialTheme.typography.labelLarge, color = scheme.onPrimary)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            val last = markers.lastOrNull()
+            if (last != null) {
+                val time = formatElapsed(last)
+                Text(
+                    "Marcado $time ·",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                TextButton(
+                    onClick = onUndo,
+                    modifier = Modifier.semantics { contentDescription = "Deshacer la marca de $time" },
+                ) {
+                    Text("Deshacer")
+                }
+            }
         }
     }
 }

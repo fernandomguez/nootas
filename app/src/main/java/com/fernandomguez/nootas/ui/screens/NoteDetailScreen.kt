@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -55,12 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.fernandomguez.nootas.data.local.NoteEntity
 import com.fernandomguez.nootas.data.local.NoteStatus
+import com.fernandomguez.nootas.data.local.parseMarkers
 import com.fernandomguez.nootas.ui.theme.AuroraBackground
 import com.fernandomguez.nootas.ui.theme.FloatingGlassCapsule
 import com.fernandomguez.nootas.ui.theme.GlassPanel
 import com.fernandomguez.nootas.ui.theme.LocalFloatingBarInset
 import com.fernandomguez.nootas.ui.theme.glass
 import com.fernandomguez.nootas.ui.viewmodel.ErrorSummary
+import com.fernandomguez.nootas.ui.viewmodel.needsReprocessConfirmation
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -71,6 +74,7 @@ fun NoteDetailScreen(
     note: NoteEntity?,
     isProcessing: Boolean,
     onBack: () -> Unit,
+    onEdit: (Long) -> Unit,
     onRetry: (Long) -> Unit,
     onReprocess: (Long) -> Unit,
     onExport: suspend (Long) -> File?,
@@ -79,10 +83,18 @@ fun NoteDetailScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val markdown = note?.markdownContent?.takeIf { note.status == NoteStatus.COMPLETED && it.isNotBlank() }
+    // La nota se lee, copia y comparte aunque se esté reprocesando o haya fallado.
+    val markdown = note?.markdownContent?.takeIf { it.isNotBlank() }
     // Estado propio: la barra de acciones difumina el texto de la nota que pasa por debajo.
     val hazeState = rememberHazeState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var confirmReprocess by rememberSaveable { mutableStateOf(false) }
+    // «Volver a procesar» si la nota está completada; si no, es «Reintentar» o «Procesar».
+    fun process(note: NoteEntity) =
+        if (note.status == NoteStatus.COMPLETED) onReprocess(note.id) else onRetry(note.id)
+    fun requestProcess(note: NoteEntity) {
+        if (needsReprocessConfirmation(note)) confirmReprocess = true else process(note)
+    }
 
     Box(Modifier.fillMaxSize()) {
         AuroraBackground(Modifier.hazeSource(hazeState)) {
@@ -91,7 +103,7 @@ fun NoteDetailScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
             ) {
-                DetailHeader(note = note, onBack = onBack)
+                DetailHeader(note = note, isProcessing = isProcessing, onBack = onBack, onEdit = onEdit)
                 // El audio se puede escuchar siempre, salvo mientras se está grabando.
                 if (note != null && note.status != NoteStatus.RECORDING) {
                     AudioPlayerPanel(
@@ -105,32 +117,46 @@ fun NoteDetailScreen(
                             }
                         },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        markers = parseMarkers(note.markersMs),
                     )
                 }
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    when {
-                        note == null -> GlassPanel(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (note == null) {
+                        GlassPanel(Modifier.fillMaxWidth()) {
                             Text("La nota no existe", style = MaterialTheme.typography.bodyLarge)
                         }
-                        markdown != null -> GlassPanel(Modifier.fillMaxWidth(), contentPadding = 20.dp) {
-                            MarkdownContent(markdown = markdown)
-                            Spacer(Modifier.height(12.dp))
-                            TextButton(
-                                onClick = { onReprocess(note.id) },
-                                enabled = !isProcessing,
-                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (isProcessing) "Procesando…" else "Volver a procesar")
+                    } else {
+                        // Sin texto, o con el texto anterior debajo, se enseña en qué estado está.
+                        if (markdown == null || note.status != NoteStatus.COMPLETED) {
+                            NoteStatusContent(
+                                note = note,
+                                isProcessing = isProcessing,
+                                hasPreviousNote = markdown != null,
+                                onRetry = { requestProcess(note) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (markdown != null) {
+                            GlassPanel(Modifier.fillMaxWidth(), contentPadding = 20.dp) {
+                                MarkdownContent(markdown = markdown)
+                                // Si no está completada, el botón es el de «Reintentar» o «Procesar» de arriba.
+                                if (note.status == NoteStatus.COMPLETED) {
+                                    Spacer(Modifier.height(12.dp))
+                                    TextButton(
+                                        onClick = { requestProcess(note) },
+                                        enabled = !isProcessing,
+                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (isProcessing) "Procesando…" else "Volver a procesar")
+                                    }
+                                }
                             }
                         }
-                        else -> NoteStatusContent(
-                            note = note,
-                            isProcessing = isProcessing,
-                            onRetry = { onRetry(note.id) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
                 Spacer(Modifier.height(if (markdown != null) LocalFloatingBarInset.current else navBarBottom + 24.dp))
@@ -159,21 +185,45 @@ fun NoteDetailScreen(
             }
         }
     }
+
+    if (confirmReprocess && note != null && !isProcessing) {
+        ReprocessConfirmDialog(
+            noteTitle = note.title,
+            onConfirm = {
+                confirmReprocess = false
+                process(note)
+            },
+            onDismiss = { confirmReprocess = false },
+        )
+    }
 }
 
 @Composable
-private fun DetailHeader(note: NoteEntity?, onBack: () -> Unit) {
+private fun DetailHeader(note: NoteEntity?, isProcessing: Boolean, onBack: () -> Unit, onEdit: (Long) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.glass(CircleShape),
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Atrás")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.glass(CircleShape),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Atrás")
+            }
+            Spacer(Modifier.weight(1f))
+            if (note != null && note.status != NoteStatus.RECORDING) {
+                TextButton(
+                    onClick = { onEdit(note.id) },
+                    enabled = !isProcessing && note.status != NoteStatus.PROCESSING,
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Editar")
+                }
+            }
         }
         if (note != null) {
             Spacer(Modifier.height(16.dp))
@@ -214,6 +264,7 @@ private fun RowScope.CapsuleAction(icon: ImageVector, label: String, onClick: ()
 private fun NoteStatusContent(
     note: NoteEntity,
     isProcessing: Boolean,
+    hasPreviousNote: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -229,7 +280,15 @@ private fun NoteStatusContent(
         when (note.status) {
             NoteStatus.RECORDING -> Text("La grabación sigue en curso.")
             NoteStatus.PROCESSING -> Text("Procesando el audio. Puede tardar unos minutos en grabaciones largas.")
-            NoteStatus.PENDING -> Text("El audio está guardado y pendiente de procesar.")
+            NoteStatus.PENDING -> Text(
+                when {
+                    // Con el procesado ya encolado no hay botón «Procesar»: no se menciona.
+                    !hasPreviousNote && isProcessing -> "Esperando para crear la nota. Hace falta conexión."
+                    !hasPreviousNote -> "Solo está guardado el audio. Puedes crear la nota con «Procesar»."
+                    isProcessing -> "Esperando para volver a procesar el audio. Hace falta conexión."
+                    else -> "El audio está guardado y pendiente de volver a procesar."
+                },
+            )
             NoteStatus.ERROR -> {
                 // Mensaje resumido; el detalle técnico solo bajo demanda (nunca stack traces).
                 Text(
@@ -262,6 +321,16 @@ private fun NoteStatusContent(
                 }
             }
             NoteStatus.COMPLETED -> Text("La nota no tiene contenido.")
+        }
+        if (hasPreviousNote) {
+            Text("La nota de abajo es la anterior.", style = MaterialTheme.typography.bodyMedium)
+        }
+        if (note.audioMayBeDamaged && (note.status == NoteStatus.PENDING || note.status == NoteStatus.ERROR)) {
+            Text(
+                "El audio puede estar dañado: falló el cierre de la grabación.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         if ((note.status == NoteStatus.PENDING || note.status == NoteStatus.ERROR) && !isProcessing) {
             Button(onClick = onRetry) {

@@ -1,7 +1,10 @@
 package com.fernandomguez.nootas.data.remote
 
+import java.util.Locale
+
 object PromptTemplates {
-    fun getSystemPrompt(template: NoteTemplate): String {
+    /** Sin [markersMs] el prompt es el de siempre; con ellas se añaden al final las instrucciones para destacarlas. */
+    fun getSystemPrompt(template: NoteTemplate, markersMs: List<Long> = emptyList()): String {
         val baseRules = """
             Eres un asistente experto en síntesis y documentación técnica.
             Reglas estrictas:
@@ -136,7 +139,49 @@ object PromptTemplates {
                 "pueden quedarse en su idioma original."
         }
 
-        return "$baseRules\n$language\n\n$specificStructure"
+        val prompt = "$baseRules\n$language\n\n$specificStructure"
+        return if (markersMs.isEmpty()) prompt else "$prompt\n\n${markerRules(template, markersMs)}"
+    }
+
+    /** Instrucciones para destacar los momentos que el usuario marcó mientras grababa. */
+    private fun markerRules(template: NoteTemplate, markersMs: List<Long>): String {
+        val times = markersMs.sorted().map { formatMarkerTime(it) }.distinct().joinToString(", ")
+        val common = """
+            Momentos importantes que el usuario marcó mientras grababa (tiempo desde el inicio del audio): $times
+            - Cada minuto es un toque del usuario al oír algo importante, y puede llegar unos segundos tarde. Localiza de qué se habla ahí y trata como importante la explicación completa, desde que empieza la idea hasta que cambia el tema.
+            - Varias marcas en un mismo tema forman un solo tramo importante.
+            - Destaca cada tramo en su sitio, con ⭐ al principio, sin crear una sección aparte ni cambiar el orden.
+            - No inventes nada para rellenar: si en ese punto no se dice nada relevante, no destaques nada.
+            - Las marcas no restan detalle a lo demás: el resto de la nota se recoge igual de completo que si no hubiera marcas.
+            - El frontmatter nunca lleva ⭐, tampoco `titulo:`.
+        """.trimIndent()
+
+        val byMode = when (template) {
+            NoteTemplate.CLASS -> "- Pon el ⭐ en el encabezado `###` del tema o al principio de la viñeta que " +
+                "corresponda, y desarrolla ese tramo con más detalle. Las marcas por sí solas no añaden nada a " +
+                "\"Puntos importantes\", que sigue siendo solo para lo que subraya el ponente."
+            NoteTemplate.MEETING -> "- Pon el ⭐ al principio del tema, acuerdo o tarea que corresponda (en las " +
+                "tareas, después de la casilla `- [ ]`), y desarrolla ese punto con más detalle."
+            NoteTemplate.CONVERSATION -> "- Pon el ⭐ al principio de cada intervención del tramo importante, " +
+                "delante de quien habla, y no resumas esas intervenciones."
+            NoteTemplate.TRANSCRIPT -> "- Pon el ⭐ al principio de cada párrafo del tramo importante, delante de " +
+                "la marca de tiempo (por ejemplo ⭐ **[17:30]**), sin cambiar ninguna palabra: solo se añade el ⭐."
+        }
+
+        return "$common\n$byMode"
+    }
+
+    /** `mm:ss`, o `h:mm:ss` desde una hora. */
+    private fun formatMarkerTime(ms: Long): String {
+        val totalSeconds = ms / 1000
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(Locale.ROOT, hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(Locale.ROOT, minutes, seconds)
+        }
     }
 
     /**
@@ -150,10 +195,36 @@ object PromptTemplates {
         val raw = (1 until end).map { lines[it].trim() }
             .firstOrNull { it.startsWith("titulo:") }
             ?.removePrefix("titulo:")
-            ?.trim()?.trim('"', '\'')?.trim()
+            ?.trim()?.let(::unquote)?.trim()
             ?: return null
         if (raw.isEmpty() || raw.startsWith("[")) return null
         return if (raw.length <= MAX_TITLE_LENGTH) raw else raw.take(MAX_TITLE_LENGTH).trimEnd() + "…"
+    }
+
+    /** Quita las comillas del valor; entre comillas dobles deshace además los escapes `\"` y `\\`. */
+    private fun unquote(value: String): String =
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"') && '\\' in value) {
+            value.substring(1, value.length - 1).replace(Regex("""\\(["\\])"""), "$1")
+        } else {
+            value.trim('"', '\'')
+        }
+
+    /**
+     * Cambia la línea `titulo:` del frontmatter inicial y deja el resto del texto tal cual, finales de
+     * línea incluidos. Sin frontmatter o sin `titulo:` devuelve el texto sin tocar.
+     */
+    fun replaceTitle(markdown: String, title: String): String {
+        // Cada trozo conserva su final de línea, para volver a juntarlos sin cambiarlo.
+        val lines = markdown.split(Regex("(?<=\n)|(?<=\r)(?!\n)")).toMutableList()
+        val start = lines.indexOfFirst { it.isNotBlank() }
+        if (start < 0 || lines[start].trim() != "---") return markdown
+        val end = (start + 1 until lines.size).firstOrNull { lines[it].trim() == "---" } ?: return markdown
+        val index = (start + 1 until end).firstOrNull { lines[it].trim().startsWith("titulo:") } ?: return markdown
+        val line = lines[index].trimEnd('\r', '\n')
+        val indent = line.takeWhile { it.isWhitespace() }
+        val escaped = title.replace("\\", "\\\\").replace("\"", "\\\"")
+        lines[index] = "${indent}titulo: \"$escaped\"" + lines[index].substring(line.length)
+        return lines.joinToString("")
     }
 
     private const val MAX_TITLE_LENGTH = 60
