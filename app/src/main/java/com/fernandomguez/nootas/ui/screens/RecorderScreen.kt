@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -34,29 +35,41 @@ import androidx.compose.foundation.layout.Arrangement
 import com.fernandomguez.nootas.ui.theme.glass
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -66,12 +79,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.fernandomguez.nootas.data.remote.NoteTemplate
 import com.fernandomguez.nootas.ui.theme.GlassPanel
@@ -87,6 +104,18 @@ internal fun recordingPermissions(): Array<String> =
     } else {
         arrayOf(Manifest.permission.RECORD_AUDIO)
     }
+
+/** Tiempo de grabación durante el que «Parar» no responde. */
+private const val STOP_GUARD_MS = 1000L
+
+private val MARK_BUTTON_HEIGHT = 56.dp
+private val MARKER_ROW_GAP = 8.dp
+private val TICK_HEIGHT = 18.dp
+
+/** Alto de la fila de la línea: la raya va en el centro y la hora cabe debajo con cualquier letra. */
+@Composable
+private fun markerRowHeight(): Dp =
+    maxOf(48.dp, TICK_HEIGHT + with(LocalDensity.current) { 16.sp.toDp() } * 2 + 2.dp)
 
 @Composable
 fun RecorderScreen(
@@ -135,7 +164,8 @@ fun RecorderScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         LargeTitle(title = "Grabar", subtitle = subtitle)
 
-        // Los modos y el panel se centran en el alto libre entre el título y la barra flotante.
+        // Modos, panel y momentos, siempre en el mismo sitio: al empezar a grabar no se mueve nada.
+        // Se centran en el alto libre entre el título y la barra flotante.
         // Si no caben (pantalla baja u horizontal), el bloque hace scroll.
         Box(
             modifier = Modifier
@@ -150,30 +180,17 @@ fun RecorderScreen(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!state.hasApiKey) {
-                ApiKeyBanner(onOpenSettings = onOpenSettings)
-            }
-
-            // Grabando no se puede cambiar de modo (el panel ya dice cuál es): su hueco lo ocupa
-            // «Importante». Mismo alto, para que el botón de parar no se mueva.
-            if (state.isRecording) {
-                ImportantMarker(
-                    markers = state.markers,
-                    onMark = onMarkImportant,
-                    onUndo = onUndoMark,
-                )
-            } else {
-                TemplatePicker(
-                    selected = selected,
-                    enabled = true,
-                    onSelect = onSelectTemplate,
-                )
-            }
+            // Grabando no se puede cambiar de modo, pero siguen a la vista para que el botón no salte.
+            TemplatePicker(
+                selected = selected,
+                enabled = !state.isRecording,
+                onSelect = onSelectTemplate,
+            )
 
             GlassPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge,
-                contentPadding = 20.dp,
+                contentPadding = 16.dp,
             ) {
                 Text(
                     text = formatElapsed(state.elapsedMs),
@@ -193,7 +210,7 @@ fun RecorderScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 VoiceWaveform(
                     levelFlow = micLevel,
                     active = state.isRecording,
@@ -201,17 +218,36 @@ fun RecorderScreen(
                     idleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 RecordOrb(
                     isRecording = state.isRecording,
                     // Sin tipo de grabación elegido no se puede grabar (salvo parar, que siempre se puede).
                     enabled = state.isRecording || selected != null,
-                    onClick = { if (state.isRecording) onStopRecording() else requestAndStart() },
-                    orbSize = 168.dp,
+                    onClick = {
+                        when {
+                            !state.isRecording -> requestAndStart()
+                            // «Parar» sale donde estaba «Grabar»: un doble toque al empezar no debe parar.
+                            state.elapsedMs >= STOP_GUARD_MS -> onStopRecording()
+                        }
+                    },
+                    orbSize = 140.dp,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
                 // Iguala el hueco bajo la lente con el que hay entre la línea de puntos y la lente.
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // Debajo del panel, al alcance del pulgar: es lo que más se toca mientras se graba.
+            when {
+                state.isRecording -> ImportantMarker(
+                    markers = state.markers,
+                    elapsedMs = state.elapsedMs,
+                    onMark = onMarkImportant,
+                    onUndo = onUndoMark,
+                )
+                !state.hasApiKey -> ApiKeyBanner(onOpenSettings = onOpenSettings)
+                // Hueco de los momentos, reservado ya antes de grabar.
+                else -> Spacer(Modifier.height(markerRowHeight() + MARKER_ROW_GAP + MARK_BUTTON_HEIGHT))
             }
         }
         }
@@ -219,31 +255,67 @@ fun RecorderScreen(
 }
 
 /**
- * Botón «Importante» con el contador de marcas y, debajo, la última marca con «Deshacer».
- * La línea de la marca reserva su alto aunque esté vacía.
+ * Línea de tiempo con «Deshacer» y «Ver las N» y, debajo, el botón «Importante» con el contador:
+ * el botón va lo más abajo posible y separado de «Parar». Ocupa lo mismo con cualquier número de marcas.
  */
 @Composable
 private fun ImportantMarker(
     markers: List<Long>,
+    elapsedMs: Long,
     onMark: () -> Unit,
     onUndo: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val count = markers.size
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val description = when (count) {
         0 -> "Marcar momento importante"
         1 -> "Marcar momento importante. 1 marcado"
         else -> "Marcar momento importante. $count marcados"
     }
     Column(
-        // El alto de la rejilla de modos.
-        modifier = Modifier.fillMaxWidth().heightIn(min = 114.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MARKER_ROW_GAP),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(markerRowHeight()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            if (count == 0) {
+                Text(
+                    "Toca cuando oigas algo importante",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                val undoDescription = "Deshacer la marca de ${formatElapsed(markers.last())}"
+                MarkerTimeline(markers, elapsedMs, Modifier.weight(1f).padding(start = 4.dp))
+                MarkerPill(onClick = onUndo, description = undoDescription) {
+                    // Con letra grande el texto dejaría sin sitio a la línea.
+                    if (LocalDensity.current.fontScale >= 1.3f) {
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(20.dp))
+                    } else {
+                        Text("Deshacer", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+                MarkerPill(onClick = { showAll = true }) {
+                    Text(
+                        if (count == 1) "Ver 1" else "Ver las $count",
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        // Ancho fijo hasta 99: «Deshacer» no se corre al aumentar el número.
+                        modifier = Modifier.widthIn(min = with(LocalDensity.current) { 14.sp.toDp() } * 4.8f),
+                    )
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = MARK_BUTTON_HEIGHT)
                 .glass(CircleShape, fill = scheme.primary.copy(alpha = 0.24f))
                 .border(1.5.dp, scheme.primary.copy(alpha = 0.7f), CircleShape)
                 .clickable(role = Role.Button, onClick = onMark)
@@ -268,26 +340,115 @@ private fun ImportantMarker(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            val last = markers.lastOrNull()
-            if (last != null) {
-                val time = formatElapsed(last)
-                Text(
-                    "Marcado $time ·",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    }
+    if (showAll) {
+        MarkersSheet(markers = markers, onDismiss = { showAll = false })
+    }
+}
+
+@Composable
+private fun MarkerPill(onClick: () -> Unit, description: String? = null, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    // Surface ya amplía la zona táctil a 48 dp aunque la píldora sea más baja.
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = scheme.primary.copy(alpha = 0.16f),
+        contentColor = scheme.primary,
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+        modifier = if (description == null) Modifier else Modifier.semantics { contentDescription = description },
+    ) {
+        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+/** Posición de una marca en la línea de tiempo: 0 es el inicio de la grabación y 1, ahora. */
+internal fun markerFraction(markerMs: Long, elapsedMs: Long): Float =
+    if (elapsedMs <= 0) 1f else (markerMs.toFloat() / elapsedMs).coerceIn(0f, 1f)
+
+/** Una raya por marca, situada según cuándo ocurrió; la última, resaltada y con su hora debajo. */
+@Composable
+private fun MarkerTimeline(markers: List<Long>, elapsedMs: Long, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val last = formatElapsed(markers.last())
+    val description = if (markers.size == 1) {
+        "1 momento marcado, en $last"
+    } else {
+        "${markers.size} momentos marcados. El último, en $last"
+    }
+    // La raya, en el centro de la fila: a la altura del texto de las píldoras.
+    Box(
+        modifier = modifier.fillMaxHeight().clearAndSetSemantics {
+            contentDescription = description
+            liveRegion = LiveRegionMode.Polite
+        },
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(TICK_HEIGHT).align(Alignment.Center)) {
+            val tick = 3.dp.toPx()
+            val y = size.height / 2
+            drawLine(
+                scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                Offset(tick / 2, y),
+                Offset(size.width - tick / 2, y),
+                strokeWidth = 4.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            markers.forEachIndexed { index, marker ->
+                val isLast = index == markers.lastIndex
+                val x = tick / 2 + (size.width - tick) * markerFraction(marker, elapsedMs)
+                val half = if (isLast) y else y * 0.7f
+                drawLine(
+                    if (isLast) scheme.primary else scheme.primary.copy(alpha = 0.6f),
+                    Offset(x, y - half + tick / 2),
+                    Offset(x, y + half - tick / 2),
+                    strokeWidth = tick,
+                    cap = StrokeCap.Round,
                 )
-                TextButton(
-                    onClick = onUndo,
-                    modifier = Modifier.semantics { contentDescription = "Deshacer la marca de $time" },
-                ) {
-                    Text("Deshacer")
-                }
+            }
+        }
+        Text(
+            "Última $last",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = scheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+        )
+    }
+}
+
+/** Todas las horas marcadas, en orden. Solo informa: se escuchan después, desde la nota. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkersSheet(markers: List<Long>, onDismiss: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Text(
+            if (markers.size == 1) "1 momento importante" else "${markers.size} momentos importantes",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 24.dp).semantics { heading() },
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(with(LocalDensity.current) { 76.sp.toDp() }),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+            // Alto acotado: con muchas marcas la lista se desplaza y no llena la pantalla.
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+        ) {
+            itemsIndexed(markers) { index, marker ->
+                val isLast = index == markers.lastIndex
+                Text(
+                    formatElapsed(marker),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                    color = if (isLast) scheme.primary else scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
             }
         }
     }
