@@ -6,28 +6,47 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 
 ## Capturas
 
-<p align="center">
-  <img src="docs/screenshots/01-grabar.png" width="23%" alt="Grabar">
-  <img src="docs/screenshots/02-notas.png" width="23%" alt="Notas">
-  <img src="docs/screenshots/03-detalle.png" width="23%" alt="Detalle de una nota">
-  <img src="docs/screenshots/04-ajustes.png" width="23%" alt="Ajustes">
-</p>
+| Grabar y marcar momentos | Decidir al parar | Buscar y filtrar |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-grabar.png" width="240" alt="Pantalla de grabar con la línea de tiempo de momentos y el botón Importante"> | <img src="docs/screenshots/02-al-parar.png" width="240" alt="Pregunta al parar: crear nota, guardar solo el audio o descartar"> | <img src="docs/screenshots/03-notas.png" width="240" alt="Lista de notas con buscador y filtro por modo"> |
+| **Escuchar cada momento** | **Nota con ⭐, tablas y listas** | **Editar en Markdown** |
+| <img src="docs/screenshots/04-detalle.png" width="240" alt="Detalle de una nota con el reproductor y los momentos marcados"> | <img src="docs/screenshots/05-nota.png" width="240" alt="Texto de una nota con momentos destacados, una tabla y una lista numerada"> | <img src="docs/screenshots/06-editar.png" width="240" alt="Edición del título y el texto de una nota"> |
+
+*Las notas de las capturas son inventadas.*
+
+## Cómo funciona
+
+1. **Elige un modo** y pulsa Grabar. Puedes bloquear la pantalla o usar otras apps.
+2. **Marca lo importante** con un toque mientras grabas.
+3. **Decide al parar:** crear la nota, guardar solo el audio o descartar.
+4. **Usa la nota:** léela, corrígela, cópiala o compártela como `.md`.
+
+### Modos
+
+| Modo | Qué genera |
+|---|---|
+| **Conferencia** | Resumen, desarrollo detallado por temas, glosario y puntos importantes |
+| **Reunión** | Acta con acuerdos y tareas pendientes |
+| **Conversación** | Diálogo por personas |
+| **Transcripción** | Texto completo con marcas de tiempo |
 
 ## Qué hace
 
-- Graba en segundo plano (pantalla bloqueada o con otra app abierta) en `.m4a` (AAC, mono, 16 kHz, 64 kbps), pensado para sesiones de 45–60 minutos o más.
-- Guarda siempre el audio en el móvil **antes** de subir nada. Si falla la red, puedes reintentar sin perder la grabación.
-- **Momentos importantes:** mientras grabas, toca **Importante** (en la app o en la notificación) cuando oigas algo que no quieres perder. La nota destaca ese tramo con ⭐ en su sitio, y desde el detalle puedes volver a escucharlo.
-- **Tú decides al parar:** la app pregunta si quieres crear la nota, guardar solo el audio o descartar la grabación. No se envía nada hasta que tú lo pides; si guardas solo el audio, puedes crear la nota más tarde.
-- Cuatro modos, cada uno con su plantilla de salida:
-  - **Conferencia**: resumen, desarrollo detallado por temas, glosario y puntos importantes.
-  - **Reunión**: acta con acuerdos y tareas pendientes.
-  - **Conversación**: diálogo por personas.
-  - **Transcripción**: texto completo con marcas de tiempo.
-- Cada nota lleva frontmatter YAML y un título automático. Puedes verla, copiarla o compartirla como `.md` (o compartir el audio).
-- **Editar:** corrige el título y el texto en Markdown de una nota (en una que es solo audio, el título). Si vuelves a procesar una nota que has editado, la app avisa antes de que se pierdan los cambios.
-- **Buscar y filtrar:** busca por palabras en el título y el texto, sin importar mayúsculas ni tildes, y filtra por modo.
-- Historial con tamaño del audio y borrado de varias notas a la vez.
+### Al grabar
+- **Sesiones largas en segundo plano:** pensada para 45-60 minutos o más. Guarda en `.m4a` (AAC, mono, 16 kHz, 64 kbps).
+- **Momentos importantes:** toca **Importante**, en la app o en la notificación. Una línea de tiempo enseña los que llevas; puedes ver todas las horas o deshacer el último.
+- **Pantalla estable:** nada se mueve al empezar a grabar, y un doble toque no corta la grabación.
+- **El audio, a salvo:** se guarda en el móvil **antes** de subir nada. Si falla la red, puedes reintentar sin perder la grabación.
+
+### Al parar
+- **No se envía nada hasta que lo pides.** Si guardas solo el audio, puedes crear la nota más tarde.
+
+### Con tus notas
+- **Momentos destacados:** la nota señala con ⭐ lo que marcaste, y desde el detalle puedes volver a escucharlo.
+- **Editar:** corrige el título y el texto en Markdown. Si vuelves a procesar una nota editada, la app avisa antes de que pierdas los cambios.
+- **Buscar y filtrar:** por palabras del título y el texto, sin importar mayúsculas ni tildes, y por modo.
+- **Compartir:** cada nota lleva frontmatter YAML y un título automático. Puedes copiarla, compartirla como `.md` o compartir el audio.
+- **Historial:** muestra lo que ocupa cada audio y permite borrar varias notas a la vez.
 
 ## Privacidad
 
@@ -38,12 +57,11 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 
 ## Instalar
 
-1. Descarga el APK desde la sección [Releases](../../releases).
+1. Descarga el APK de la [última versión](../../releases/latest).
 2. Ábrelo en el móvil y permite instalar apps de orígenes desconocidos.
 3. Consigue una API Key en [Google AI Studio](https://aistudio.google.com/apikey) y pégala en **Ajustes**.
-4. Elige un modo y pulsa Grabar. Al parar, elige **Crear nota**.
 
-Requiere Android 9 (API 28) o superior.
+Requiere Android 9 (API 28) o superior. Para actualizar, instala el APK nuevo encima: se conservan tus notas y tu clave.
 
 ## Compilar
 
