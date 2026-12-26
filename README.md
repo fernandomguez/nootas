@@ -9,14 +9,26 @@ App Android para **grabar audio de larga duración** (conferencias, reuniones, c
 | Grabar y marcar momentos | Decidir al parar | Buscar y filtrar |
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/01-grabar.png" width="240" alt="Pantalla de grabar con la línea de tiempo de momentos y el botón Importante"> | <img src="docs/screenshots/02-al-parar.png" width="240" alt="Pregunta al parar: crear nota, guardar solo el audio o descartar"> | <img src="docs/screenshots/03-notas.png" width="240" alt="Lista de notas con buscador y filtro por modo"> |
-| **Escuchar cada momento** | **Nota con ⭐, tablas y listas** | **Editar en Markdown** |
-| <img src="docs/screenshots/04-detalle.png" width="240" alt="Detalle de una nota con el reproductor y los momentos marcados"> | <img src="docs/screenshots/05-nota.png" width="240" alt="Texto de una nota con momentos destacados, una tabla y una lista numerada"> | <img src="docs/screenshots/06-editar.png" width="240" alt="Edición del título y el texto de una nota"> |
+| **La hora de cada ⭐, en la nota** | **Pausar sin subir arriba** | **Editar en Markdown** |
+| <img src="docs/screenshots/04-detalle.png" width="240" alt="Detalle de una nota con el reproductor y la hora de cada momento destacado dentro del texto"> | <img src="docs/screenshots/05-nota.png" width="240" alt="Texto de una nota sonando, con el botón de pausa en la barra inferior"> | <img src="docs/screenshots/06-editar.png" width="240" alt="Edición del título y el texto de una nota"> |
+| **Ajustes y tema** | **Modo oscuro** | **Nota en oscuro** |
+| <img src="docs/screenshots/07-ajustes.png" width="240" alt="Ajustes con la API key guardada y el selector de tema Auto, Claro u Oscuro"> | <img src="docs/screenshots/08-oscuro.png" width="240" alt="Pantalla de grabar en el tema oscuro"> | <img src="docs/screenshots/09-oscuro-nota.png" width="240" alt="Nota sonando en el tema oscuro"> |
 
 *Las notas de las capturas son inventadas.*
 
 ## Novedades
 
 <details open>
+<summary><strong>0.3.0</strong> · 26 de diciembre de 2026 · Nuevo diseño</summary>
+
+- **Diseño de cristal en negro**, con versión oscura y selector **Auto, Claro u Oscuro** en Ajustes.
+- **La hora de cada ⭐, dentro de la nota:** tócala para escuchar ese momento, y pausa desde la barra inferior.
+- **Resumen en Notas:** completadas, pendientes y minutos grabados.
+- **Botón de grabar con relieve** y pantalla con más aire.
+
+</details>
+
+<details>
 <summary><strong>0.2.0</strong> · 25 de diciembre de 2026</summary>
 
 - **Momentos importantes:** márcalos mientras grabas y la nota los destaca con ⭐.
@@ -70,11 +82,14 @@ Todos los detalles, en el [historial de cambios](CHANGELOG.md).
 - **No se envía nada hasta que lo pides.** Si guardas solo el audio, puedes crear la nota más tarde.
 
 ### Con tus notas
-- **Momentos destacados:** la nota señala con ⭐ lo que marcaste, y desde el detalle puedes volver a escucharlo.
+- **Momentos destacados:** la nota señala con ⭐ lo que marcaste, con su hora: tócala para volver a escucharlo. Las notas de versiones anteriores, o las de solo audio, muestran las horas junto al reproductor.
 - **Editar:** corrige el título y el texto en Markdown. Si vuelves a procesar una nota editada, la app avisa antes de que pierdas los cambios.
 - **Buscar y filtrar:** por palabras del título y el texto, sin importar mayúsculas ni tildes, y por modo.
 - **Compartir:** cada nota lleva frontmatter YAML y un título automático. Puedes copiarla, compartirla como `.md` o compartir el audio.
-- **Historial:** muestra lo que ocupa cada audio y permite borrar varias notas a la vez.
+- **Historial:** resume lo grabado, muestra lo que ocupa cada audio y permite borrar varias notas a la vez.
+
+### Aspecto
+- **Tema claro u oscuro**, o el del teléfono, a elegir en **Ajustes**.
 
 ## Privacidad
 

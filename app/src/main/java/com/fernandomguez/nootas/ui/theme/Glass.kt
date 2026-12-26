@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -45,6 +46,9 @@ data class GlassColors(
     val edgeHighlight: Color,
     val edgeShade: Color,
     val shadow: Color,
+    /** Relleno de lo elegido (modo, pestaña, filtro) y de las píldoras. */
+    val selected: Color = Color.Transparent,
+    val control: Color = Color.Transparent,
 )
 
 val LocalGlass = staticCompositionLocalOf {
@@ -60,19 +64,23 @@ fun GlassProvider(darkTheme: Boolean, content: @Composable () -> Unit) {
         GlassColors(
             isDark = true,
             fill = Color.White.copy(alpha = 0.07f),
-            floatingTint = Color(0xFF15171C).copy(alpha = 0.55f),
-            edgeHighlight = Color.White.copy(alpha = 0.26f),
-            edgeShade = Color.White.copy(alpha = 0.05f),
+            floatingTint = Color(0xFF1C1C24).copy(alpha = 0.68f),
+            edgeHighlight = Color.White.copy(alpha = 0.16f),
+            edgeShade = Color.White.copy(alpha = 0.09f),
             shadow = Color.Black.copy(alpha = 0.35f),
+            selected = Color.White.copy(alpha = 0.17f),
+            control = Color.White.copy(alpha = 0.09f),
         )
     } else {
         GlassColors(
             isDark = false,
-            fill = Color.White.copy(alpha = 0.58f),
+            fill = Color.White.copy(alpha = 0.46f),
             floatingTint = Color.White.copy(alpha = 0.62f),
-            edgeHighlight = Color.White.copy(alpha = 0.95f),
-            edgeShade = Color.White.copy(alpha = 0.35f),
-            shadow = Color(0xFF1B2A4A).copy(alpha = 0.12f),
+            edgeHighlight = Color.White.copy(alpha = 0.90f),
+            edgeShade = Color.White.copy(alpha = 0.60f),
+            shadow = Color(0xFF282846).copy(alpha = 0.12f),
+            selected = Color.White,
+            control = Color.White.copy(alpha = 0.66f),
         )
     }
     CompositionLocalProvider(LocalGlass provides colors, content = content)
@@ -134,32 +142,51 @@ fun GlassPanel(
     }
 }
 
+/** Mancha de color elíptica: centro y radios en fracciones del ancho y del alto. */
+private data class Blob(val color: Color, val x: Float, val y: Float, val rx: Float, val ry: Float)
+
+private val LightBlobs = listOf(
+    Blob(Color(0xFFCDB9EA), 0f, 1f, 0.70f, 0.45f),
+    Blob(Color(0xFFB9D8FB), 1f, 1f, 0.80f, 0.45f),
+    Blob(Color(0xFFF9C3EA), 0.72f, 0.78f, 0.75f, 0.34f),
+    Blob(Color(0xFFF8BDB2), 0.78f, 0.44f, 0.60f, 0.28f),
+    Blob(Color(0xFFFDD9A4), 0.50f, 0.12f, 0.70f, 0.32f),
+)
+
+private val DarkBlobs = listOf(
+    Blob(Color(0x4D6446AA), 0f, 1f, 0.70f, 0.45f),
+    Blob(Color(0x473264B4), 1f, 1f, 0.80f, 0.45f),
+    Blob(Color(0x42963C8C), 0.72f, 0.78f, 0.75f, 0.34f),
+    Blob(Color(0x3DA04646), 0.78f, 0.44f, 0.60f, 0.28f),
+    Blob(Color(0x4DB07028), 0.50f, 0.12f, 0.70f, 0.32f),
+)
+
 /**
- * Fondo "aurora": campos de color suaves tomados del esquema dinámico (fondo de pantalla).
- * Es lo que se ve a través de los paneles de vidrio.
+ * Fondo "aurora": manchas pastel (muy apagadas en oscuro). Es lo que se ve a través de los paneles
+ * de vidrio.
  */
 @Composable
 fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val dark = LocalGlass.current.isDark
-    // En oscuro, los roles "container" tienen más croma que primary/tertiary (que son pastel),
-    // así el vidrio oscuro tiene color que esmerilar en vez de verse gris.
-    val c1 = if (dark) scheme.primaryContainer.copy(alpha = 0.70f) else scheme.primary.copy(alpha = 0.55f)
-    val c2 = if (dark) scheme.tertiaryContainer.copy(alpha = 0.60f) else scheme.tertiary.copy(alpha = 0.40f)
-    val c3 = if (dark) scheme.secondaryContainer.copy(alpha = 0.60f) else scheme.secondary.copy(alpha = 0.40f)
-    val mid = if (dark) scheme.primaryContainer.copy(alpha = 0.45f) else scheme.primary.copy(alpha = 0.18f)
     Box(modifier.fillMaxSize().background(scheme.background)) {
         Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            fun field(color: Color, x: Float, y: Float, r: Float) = drawRect(
-                Brush.radialGradient(listOf(color, Color.Transparent), center = Offset(w * x, h * y), radius = w * r)
-            )
-            field(c1, 0.05f, 0.06f, 0.95f)
-            field(c2, 1.05f, 0.42f, 0.90f)
-            // Campo central: la franja donde están los paneles.
-            field(mid, 0.30f, 0.55f, 0.80f)
-            field(c3, 0.15f, 0.95f, 1.00f)
+            if (!dark) {
+                drawRect(Brush.linearGradient(listOf(Color(0xFFDBE7FA), Color(0xFFE4E6F7), Color(0xFFDCDCF6))))
+            }
+            (if (dark) DarkBlobs else LightBlobs).forEach { blob ->
+                val center = Offset(size.width * blob.x, size.height * blob.y)
+                val radiusX = size.width * blob.rx
+                val radiusY = size.height * blob.ry
+                // Un degradado circular achatado en vertical da la elipse.
+                scale(scaleX = 1f, scaleY = radiusY / radiusX, pivot = center) {
+                    drawCircle(
+                        Brush.radialGradient(listOf(blob.color, blob.color.copy(alpha = 0f)), center = center, radius = radiusX),
+                        radius = radiusX,
+                        center = center,
+                    )
+                }
+            }
         }
         CompositionLocalProvider(LocalContentColor provides scheme.onBackground) { content() }
     }
