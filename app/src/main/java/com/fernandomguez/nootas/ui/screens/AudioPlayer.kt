@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
@@ -20,6 +24,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -27,6 +32,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,13 +71,121 @@ internal fun markerStartMs(markerMs: Long, durationMs: Long): Long {
 /** Una sola marca por segundo, para no pintar dos botones con el mismo minuto. */
 internal fun markerButtons(markers: List<Long>): List<Long> = markers.distinctBy { it / 1000 }
 
+/** Reproducción del `.m4a` de una nota: la comparten el panel, las horas del texto y la barra. */
+@Stable
+class NoteAudioState internal constructor() {
+    internal var player by mutableStateOf<MediaPlayer?>(null)
+    var failed by mutableStateOf(false)
+        internal set
+    var isPlaying by mutableStateOf(false)
+        internal set
+    var durationMs by mutableIntStateOf(0)
+        internal set
+    var positionMs by mutableIntStateOf(0)
+        internal set
+    internal var speed by mutableFloatStateOf(1f)
+
+    private fun applySpeed(mp: MediaPlayer) {
+        // En un reproductor en pausa, cambiar la velocidad lo arranca: solo se aplica mientras suena.
+        runCatching { mp.playbackParams = mp.playbackParams.setSpeed(speed) }
+    }
+
+    fun togglePlay() {
+        val mp = player ?: return
+        if (mp.isPlaying) {
+            pause()
+        } else {
+            mp.start()
+            applySpeed(mp)
+            isPlaying = true
+        }
+    }
+
+    fun pause() {
+        player?.let { if (it.isPlaying) it.pause() }
+        isPlaying = false
+    }
+
+    fun playFrom(markerMs: Long) {
+        val mp = player ?: return
+        val target = markerStartMs(markerMs, durationMs.toLong()).toInt()
+        mp.seekTo(target) // también vale cuando el audio ya había terminado
+        positionMs = target
+        if (!mp.isPlaying) mp.start()
+        applySpeed(mp)
+        isPlaying = true
+    }
+
+    internal fun seekTo(target: Int) {
+        player?.seekTo(target)
+        positionMs = target
+    }
+
+    internal fun nextSpeed() {
+        speed = speeds[(speeds.indexOf(speed) + 1) % speeds.size]
+        player?.let { if (it.isPlaying) applySpeed(it) }
+    }
+}
+
+/** Prepara el audio de [filePath] (null si no hay que reproducir nada). Se pausa al salir de la app. */
+@Composable
+internal fun rememberNoteAudio(filePath: String?): NoteAudioState {
+    val state = remember(filePath) { NoteAudioState() }
+
+    DisposableEffect(state) {
+        if (filePath != null && File(filePath).let { it.isFile && it.length() > 0 }) {
+            val mp = MediaPlayer()
+            try {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(filePath)
+                mp.setOnCompletionListener {
+                    state.isPlaying = false
+                    state.positionMs = 0
+                    it.seekTo(0)
+                }
+                mp.prepare() // archivo local: es rápido
+                state.durationMs = mp.duration.coerceAtLeast(0)
+                state.player = mp
+            } catch (e: Exception) {
+                mp.release()
+                state.failed = true
+            }
+        }
+        onDispose {
+            state.player?.release()
+            state.player = null
+            state.isPlaying = false
+        }
+    }
+
+    // Avanza la barra mientras suena.
+    LaunchedEffect(state, state.isPlaying) {
+        val mp = state.player ?: return@LaunchedEffect
+        while (state.isPlaying) {
+            state.positionMs = runCatching { mp.currentPosition }.getOrDefault(state.positionMs)
+            delay(200)
+        }
+    }
+
+    // Al salir de la app (o bloquear la pantalla) se pausa.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { state.pause() }
+    return state
+}
+
 /**
  * Reproductor del `.m4a` guardado en el dispositivo: reproducir/pausar, barra para saltar
- * y velocidad (1×, 1,5×, 2×) para repasar clases largas. Se pausa al salir de la app.
+ * y velocidad (1×, 1,5×, 2×) para repasar clases largas.
  * Si la nota tiene momentos marcados ([markers], en ms), cada uno se puede escuchar con un toque.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AudioPlayerPanel(
+internal fun AudioPlayerPanel(
+    audio: NoteAudioState,
     filePath: String,
     recordedDurationMs: Long,
     onShare: () -> Unit,
@@ -90,86 +204,9 @@ fun AudioPlayerPanel(
         return
     }
 
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var positionMs by remember { mutableIntStateOf(0) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    var speed by remember { mutableFloatStateOf(1f) }
 
-    DisposableEffect(filePath) {
-        val mp = MediaPlayer()
-        try {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            mp.setDataSource(filePath)
-            mp.setOnCompletionListener {
-                isPlaying = false
-                positionMs = 0
-                it.seekTo(0)
-            }
-            mp.prepare() // archivo local: es rápido
-            durationMs = mp.duration.coerceAtLeast(0)
-            player = mp
-        } catch (e: Exception) {
-            mp.release()
-            failed = true
-        }
-        onDispose {
-            player?.release()
-            player = null
-            isPlaying = false
-        }
-    }
-
-    // Avanza la barra mientras suena.
-    LaunchedEffect(isPlaying, player) {
-        val mp = player ?: return@LaunchedEffect
-        while (isPlaying) {
-            positionMs = runCatching { mp.currentPosition }.getOrDefault(positionMs)
-            delay(200)
-        }
-    }
-
-    // Al salir de la app (o bloquear la pantalla) se pausa.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        player?.let { if (it.isPlaying) it.pause() }
-        isPlaying = false
-    }
-
-    fun applySpeed(mp: MediaPlayer) {
-        // En un reproductor en pausa, cambiar la velocidad lo arranca: solo se aplica mientras suena.
-        runCatching { mp.playbackParams = mp.playbackParams.setSpeed(speed) }
-    }
-
-    fun togglePlay() {
-        val mp = player ?: return
-        if (mp.isPlaying) {
-            mp.pause()
-            isPlaying = false
-        } else {
-            mp.start()
-            applySpeed(mp)
-            isPlaying = true
-        }
-    }
-
-    fun playFrom(markerMs: Long) {
-        val mp = player ?: return
-        val target = markerStartMs(markerMs, durationMs.toLong()).toInt()
-        mp.seekTo(target) // también vale cuando el audio ya había terminado
-        positionMs = target
-        if (!mp.isPlaying) mp.start()
-        applySpeed(mp)
-        isPlaying = true
-    }
-
-    if (failed) {
+    if (audio.failed) {
         GlassPanel(modifier.fillMaxWidth(), contentPadding = 16.dp) {
             Text(
                 "No se puede reproducir este audio. Puede que la grabación se cortara.",
@@ -180,21 +217,23 @@ fun AudioPlayerPanel(
         return
     }
 
-    val fraction = dragFraction ?: if (durationMs > 0) positionMs.toFloat() / durationMs else 0f
-    val shownPosition = dragFraction?.let { (it * durationMs).toLong() } ?: positionMs.toLong()
+    val fraction = dragFraction ?: if (audio.durationMs > 0) audio.positionMs.toFloat() / audio.durationMs else 0f
+    val shownPosition = dragFraction?.let { (it * audio.durationMs).toLong() } ?: audio.positionMs.toLong()
 
-    GlassPanel(modifier.fillMaxWidth(), contentPadding = 16.dp) {
+    GlassPanel(modifier.fillMaxWidth(), contentPadding = 0.dp) {
+      // Menos hueco abajo: el botón de texto ya trae su propio margen.
+      Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilledIconButton(
-                onClick = ::togglePlay,
-                enabled = player != null,
+                onClick = audio::togglePlay,
+                enabled = audio.player != null,
                 shape = CircleShape,
                 modifier = Modifier
                     .size(52.dp)
-                    .semantics { contentDescription = if (isPlaying) "Pausar audio" else "Reproducir audio" },
+                    .semantics { contentDescription = if (audio.isPlaying) "Pausar audio" else "Reproducir audio" },
             ) {
                 Icon(
-                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if (audio.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = null,
                     modifier = Modifier.size(30.dp),
                 )
@@ -204,15 +243,25 @@ fun AudioPlayerPanel(
                     value = fraction.coerceIn(0f, 1f),
                     onValueChange = { dragFraction = it },
                     onValueChangeFinished = {
-                        val target = ((dragFraction ?: 0f) * durationMs).toInt()
-                        player?.seekTo(target)
-                        positionMs = target
+                        audio.seekTo(((dragFraction ?: 0f) * audio.durationMs).toInt())
                         dragFraction = null
                     },
-                    enabled = player != null && durationMs > 0,
-                    colors = SliderDefaults.colors(
-                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-                    ),
+                    enabled = audio.player != null && audio.durationMs > 0,
+                    // Raya fina y tirador redondo.
+                    thumb = {
+                        Box(Modifier.size(16.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                    },
+                    track = { slider ->
+                        SliderDefaults.Track(
+                            sliderState = slider,
+                            modifier = Modifier.height(4.dp),
+                            colors = SliderDefaults.colors(
+                                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            ),
+                            thumbTrackGapSize = 0.dp,
+                            drawStopIndicator = null,
+                        )
+                    },
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
@@ -223,20 +272,17 @@ fun AudioPlayerPanel(
                     Text(
                         // Misma duración que se ve en Notas (la que guardó la app al grabar),
                         // para no mostrar 00:25 en la lista y 00:24 aquí.
-                        formatElapsed(if (recordedDurationMs > 0) recordedDurationMs else durationMs.toLong()),
+                        formatElapsed(if (recordedDurationMs > 0) recordedDurationMs else audio.durationMs.toLong()),
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             TextButton(
-                onClick = {
-                    speed = speeds[(speeds.indexOf(speed) + 1) % speeds.size]
-                    player?.let { if (it.isPlaying) applySpeed(it) }
-                },
-                modifier = Modifier.semantics { contentDescription = "Velocidad ${speedLabel(speed)}" },
+                onClick = audio::nextSpeed,
+                modifier = Modifier.semantics { contentDescription = "Velocidad ${speedLabel(audio.speed)}" },
             ) {
-                Text(speedLabel(speed), style = MaterialTheme.typography.labelLarge)
+                Text(speedLabel(audio.speed), style = MaterialTheme.typography.labelLarge)
             }
         }
         if (markers.isNotEmpty()) {
@@ -244,8 +290,8 @@ fun AudioPlayerPanel(
                 markerButtons(markers).forEach { marker ->
                     val time = formatElapsed(marker)
                     AssistChip(
-                        onClick = { playFrom(marker) },
-                        enabled = player != null,
+                        onClick = { audio.playFrom(marker) },
+                        enabled = audio.player != null,
                         label = { Text(time, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
                         leadingIcon = {
                             Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
@@ -259,15 +305,16 @@ fun AudioPlayerPanel(
         // Compartir el audio (WhatsApp, Drive, correo...): tras pausar, para no seguir sonando de fondo.
         TextButton(
             onClick = {
-                player?.let { if (it.isPlaying) it.pause() }
-                isPlaying = false
+                audio.pause()
                 onShare()
             },
+            modifier = Modifier.align(Alignment.End),
             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
         ) {
             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Compartir audio")
         }
+      }
     }
 }

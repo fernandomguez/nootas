@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -42,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +72,8 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import java.io.File
+
+private val ACTION_CAPSULE_HEIGHT = 56.dp
 
 @Composable
 fun NoteDetailScreen(
@@ -89,6 +95,15 @@ fun NoteDetailScreen(
     val hazeState = rememberHazeState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var confirmReprocess by rememberSaveable { mutableStateOf(false) }
+    // El audio se puede escuchar siempre, salvo mientras se está grabando.
+    val audio = rememberNoteAudio(note?.takeIf { it.status != NoteStatus.RECORDING }?.filePath)
+    val markers = remember(note?.markersMs) { note?.let { parseMarkers(it.markersMs) }.orEmpty() }
+    val durationMs = note?.durationMs ?: 0L
+    val times = remember(audio, markers, durationMs) { NoteTimeActions(markers, durationMs, audio::playFrom) }
+    // Los botones de momentos solo salen si la nota no lleva las horas (solo audio o nota antigua).
+    val inlineTimes = remember(markdown, markers, durationMs) {
+        markdown != null && hasTimeLinks(markdown, markers, durationMs)
+    }
     // «Volver a procesar» si la nota está completada; si no, es «Reintentar» o «Procesar».
     fun process(note: NoteEntity) =
         if (note.status == NoteStatus.COMPLETED) onReprocess(note.id) else onRetry(note.id)
@@ -104,9 +119,9 @@ fun NoteDetailScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 DetailHeader(note = note, isProcessing = isProcessing, onBack = onBack, onEdit = onEdit)
-                // El audio se puede escuchar siempre, salvo mientras se está grabando.
                 if (note != null && note.status != NoteStatus.RECORDING) {
                     AudioPlayerPanel(
+                        audio = audio,
                         filePath = note.filePath,
                         recordedDurationMs = note.durationMs,
                         onShare = {
@@ -117,7 +132,7 @@ fun NoteDetailScreen(
                             }
                         },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                        markers = parseMarkers(note.markersMs),
+                        markers = if (inlineTimes) emptyList() else markers,
                     )
                 }
                 Column(
@@ -141,7 +156,7 @@ fun NoteDetailScreen(
                         }
                         if (markdown != null) {
                             GlassPanel(Modifier.fillMaxWidth(), contentPadding = 20.dp) {
-                                MarkdownContent(markdown = markdown)
+                                MarkdownContent(markdown = markdown, times = times)
                                 // Si no está completada, el botón es el de «Reintentar» o «Procesar» de arriba.
                                 if (note.status == NoteStatus.COMPLETED) {
                                     Spacer(Modifier.height(12.dp))
@@ -169,13 +184,31 @@ fun NoteDetailScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottom + 16.dp)
-                    .padding(horizontal = 24.dp),
+                    .widthIn(max = 360.dp)
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth(),
+                height = ACTION_CAPSULE_HEIGHT,
             ) {
+                // Sonando, la pausa queda a mano aunque el reproductor se haya ido hacia arriba.
+                if (audio.isPlaying) {
+                    Button(
+                        onClick = audio::pause,
+                        modifier = Modifier.semantics { contentDescription = "Pausar audio" },
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                    ) {
+                        Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            formatElapsed(audio.positionMs.toLong()),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
                 CapsuleAction(Icons.Rounded.ContentCopy, "Copiar") {
                     copyToClipboard(context, note.title, markdown)
                     onMessage("Nota copiada al portapapeles")
                 }
-                CapsuleAction(Icons.Rounded.Share, "Compartir .md") {
+                CapsuleAction(Icons.Rounded.Share, if (audio.isPlaying) ".md" else "Compartir .md") {
                     // El scope y el Context son los de la pantalla: si se sale, se cancela
                     // y no queda ninguna referencia a la Activity en el ViewModel.
                     scope.launch {
@@ -252,8 +285,8 @@ private fun DetailHeader(note: NoteEntity?, isProcessing: Boolean, onBack: () ->
 }
 
 @Composable
-private fun RowScope.CapsuleAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.weight(1f)) {
+private fun CapsuleAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)

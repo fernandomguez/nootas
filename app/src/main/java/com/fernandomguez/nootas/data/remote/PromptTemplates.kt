@@ -168,7 +168,12 @@ object PromptTemplates {
                 "la marca de tiempo (por ejemplo ⭐ **[17:30]**), sin cambiar ninguna palabra: solo se añade el ⭐."
         }
 
-        return "$common\n$byMode"
+        // La transcripción ya lleva su marca de tiempo detrás del ⭐; en el resto se pide la de la marca.
+        val time = if (template == NoteTemplate.TRANSCRIPT) "" else "\n- Justo detrás de cada ⭐ escribe " +
+            "entre paréntesis el minuto de la marca de ese tramo, tal cual está en la lista de arriba " +
+            "(por ejemplo ⭐ (17:30)); si el tramo reúne varias marcas, usa la primera."
+
+        return "$common\n$byMode$time"
     }
 
     /** `mm:ss`, o `h:mm:ss` desde una hora. */

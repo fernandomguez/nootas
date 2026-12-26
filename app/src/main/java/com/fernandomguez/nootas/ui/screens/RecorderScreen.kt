@@ -30,6 +30,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import com.fernandomguez.nootas.ui.theme.LocalGlass
 import androidx.compose.foundation.layout.Arrangement
 import com.fernandomguez.nootas.ui.theme.glass
@@ -74,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -109,7 +109,7 @@ internal fun recordingPermissions(): Array<String> =
 private const val STOP_GUARD_MS = 1000L
 
 private val MARK_BUTTON_HEIGHT = 56.dp
-private val MARKER_ROW_GAP = 8.dp
+private val MARKER_ROW_GAP = 16.dp
 private val TICK_HEIGHT = 18.dp
 
 /** Alto de la fila de la línea: la raya va en el centro y la hora cabe debajo con cualquier letra. */
@@ -152,17 +152,10 @@ fun RecorderScreen(
         if (missing.isEmpty()) onStartRecording() else permissionLauncher.launch(missing.toTypedArray())
     }
 
-    val subtitle = when {
-        state.isRecording -> "Grabando · puedes bloquear la pantalla"
-        state.processingIds.isNotEmpty() -> "Procesando ${state.processingIds.size} nota(s)…"
-        state.selectedTemplate == null -> "Elige qué vas a grabar"
-        else -> "Pulsa el micrófono para grabar"
-    }
-
     val selected = state.selectedTemplate
 
     Column(modifier = Modifier.fillMaxSize()) {
-        LargeTitle(title = "Grabar", subtitle = subtitle)
+        LargeTitle(title = "Nootas")
 
         // Modos, panel y momentos, siempre en el mismo sitio: al empezar a grabar no se mueve nada.
         // Se centran en el alto libre entre el título y la barra flotante.
@@ -178,7 +171,7 @@ fun RecorderScreen(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Grabando no se puede cambiar de modo, pero siguen a la vista para que el botón no salte.
             TemplatePicker(
@@ -214,7 +207,7 @@ fun RecorderScreen(
                 VoiceWaveform(
                     levelFlow = micLevel,
                     active = state.isRecording,
-                    activeColor = MaterialTheme.colorScheme.error,
+                    activeColor = MaterialTheme.colorScheme.primary,
                     idleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
@@ -316,8 +309,8 @@ private fun ImportantMarker(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = MARK_BUTTON_HEIGHT)
-                .glass(CircleShape, fill = scheme.primary.copy(alpha = 0.24f))
-                .border(1.5.dp, scheme.primary.copy(alpha = 0.7f), CircleShape)
+                .glass(CircleShape, fill = LocalGlass.current.selected)
+                .border(1.5.dp, scheme.primary, CircleShape)
                 .clickable(role = Role.Button, onClick = onMark)
                 .semantics { contentDescription = description }
                 .padding(horizontal = 20.dp),
@@ -353,9 +346,9 @@ private fun MarkerPill(onClick: () -> Unit, description: String? = null, content
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = scheme.primary.copy(alpha = 0.16f),
+        color = LocalGlass.current.control,
         contentColor = scheme.primary,
-        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = if (description == null) Modifier else Modifier.semantics { contentDescription = description },
     ) {
         Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
@@ -463,10 +456,10 @@ private fun TemplatePicker(
     // Rejilla 2x2: con cuatro modos un control segmentado ya no cabe en una línea.
     Column(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         NoteTemplate.entries.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { template ->
                     TemplateTile(
                         template = template,
@@ -498,9 +491,9 @@ private fun TemplateTile(
     }
     Row(
         modifier = modifier
-            .height(52.dp)
-            .glass(shape, fill = if (isSelected) scheme.primary.copy(alpha = 0.24f) else null)
-            .then(if (isSelected) Modifier.border(1.5.dp, scheme.primary.copy(alpha = 0.7f), shape) else Modifier)
+            .height(48.dp)
+            .glass(shape, fill = if (isSelected) LocalGlass.current.selected else null)
+            .then(if (isSelected) Modifier.border(1.5.dp, scheme.primary, shape) else Modifier)
             .selectable(selected = isSelected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -523,12 +516,15 @@ private fun TemplateTile(
     }
 }
 
+/** Colores de la tecla: cara con degradado de arriba abajo y el canto que le da volumen. */
+private class KeyColors(val top: Color, val bottom: Color, val edge: Color, val content: Color)
+
+private val KEY_DEPTH = 5.dp
+
 /**
- * Botón principal como lente de cristal líquido: casi transparente, con un tinte suave del acento
- * (rojo al grabar), el borde que oscurece y refracta, un reflejo especular que recorre el contorno
- * y un arco de luz arriba a la izquierda. Al pulsarlo se hincha un poco, como el cristal de iOS.
- * Tres estados: desactivado (gris, pide elegir un tipo de grabación), listo (se tiñe de rojo:
- * "ahora ya puedes grabar") y grabando (rojo, con el contorno que "respira").
+ * Botón principal con un relieve suave: canto inferior, brillo arriba y sombra. Al pulsarlo baja
+ * hasta el canto, como una tecla. Tres estados: desactivado (pide elegir un tipo de grabación),
+ * listo (negro; blanco en el tema oscuro) y grabando (rojo, con un halo que "respira").
  */
 @Composable
 private fun RecordOrb(
@@ -540,31 +536,24 @@ private fun RecordOrb(
 ) {
     val scheme = MaterialTheme.colorScheme
     val dark = LocalGlass.current.isDark
-    val ready = enabled && !isRecording
-    // En oscuro el `error` del tema es un rosa pálido: se usa un rojo más vivo para que se lea "grabar".
-    val recordRed = if (dark) Color(0xFFFF5F57) else scheme.error
-    val accent by animateColorAsState(
-        if (enabled) recordRed else scheme.onSurfaceVariant,
-        animationSpec = tween(300),
-        label = "orbAccent",
-    )
-    // Intensidad del tinte rojo: nada si está desactivado, clara al estar listo y plena al grabar.
-    val tint by animateFloatAsState(
-        targetValue = when {
-            isRecording -> 1f
-            ready -> 0.75f
-            else -> 0f
-        },
-        animationSpec = tween(300),
-        label = "orbTint",
-    )
+    val colors = when {
+        isRecording -> KeyColors(Color(0xFFEF4A4A), Color(0xFFD11F1F), Color(0xFF8F1414), Color.White)
+        enabled && dark -> KeyColors(Color.White, Color(0xFFDCDCE6), Color(0xFF8E8E9C), Color(0xFF131318))
+        enabled -> KeyColors(Color(0xFF3A3A45), Color(0xFF131318), Color.Black, Color.White)
+        dark -> KeyColors(Color(0xFF34343F), Color(0xFF212129), Color(0xFF08080B), scheme.onSurfaceVariant)
+        else -> KeyColors(Color.White, Color(0xFFE6E7F1), Color(0xFFC3C5D6), scheme.onSurfaceVariant)
+    }
+    val top by animateColorAsState(colors.top, tween(300), label = "keyTop")
+    val bottom by animateColorAsState(colors.bottom, tween(300), label = "keyBottom")
+    val edge by animateColorAsState(colors.edge, tween(300), label = "keyEdge")
+    val content by animateColorAsState(colors.content, tween(300), label = "keyContent")
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 380f),
-        label = "orbPress",
+    val sink by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
+        label = "keyPress",
     )
 
     val breath = if (isRecording) {
@@ -578,22 +567,27 @@ private fun RecordOrb(
         0f
     }
 
-    // Margen alrededor de la lente para la sombra y el "hinchado" al pulsar.
-    Box(modifier.size(orbSize * 1.25f), contentAlignment = Alignment.Center) {
+    // Margen alrededor de la tecla para la sombra y el halo.
+    Box(modifier.size(orbSize * 1.2f), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val r = orbSize.toPx() / 2f * scale
-            val c = center
-            // Sombra de contacto: desplazada hacia abajo y difusa, solo por fuera de la lente.
+            val r = orbSize.toPx() / 2f
+            val shadowCenter = center + Offset(0f, 14.dp.toPx())
             drawCircle(
                 Brush.radialGradient(
-                    0.80f to Color.Black.copy(alpha = if (dark) 0.40f else 0.16f),
+                    0.70f to (if (isRecording) Color(0xFFDC2626) else Color.Black).copy(alpha = if (dark) 0.45f else 0.24f),
                     1f to Color.Transparent,
-                    center = c + Offset(0f, 10.dp.toPx()),
-                    radius = r * 1.18f,
+                    center = shadowCenter,
+                    radius = r * 1.2f,
                 ),
-                radius = r * 1.18f,
-                center = c + Offset(0f, 10.dp.toPx()),
+                radius = r * 1.2f,
+                center = shadowCenter,
             )
+            if (isRecording) {
+                val halo = (4.dp + 6.dp * breath).toPx()
+                drawCircle(Color(0xFFDC2626).copy(alpha = 0.18f), radius = r + halo / 2, style = Stroke(halo))
+            }
+            // Canto: un círculo igual, desplazado hacia abajo.
+            drawCircle(edge, radius = r, center = center + Offset(0f, KEY_DEPTH.toPx()))
         }
 
         Surface(
@@ -601,94 +595,25 @@ private fun RecordOrb(
             enabled = enabled,
             shape = CircleShape,
             color = Color.Transparent,
-            contentColor = scheme.onSurface,
+            contentColor = content,
             interactionSource = interaction,
             modifier = Modifier
                 .size(orbSize)
-                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .graphicsLayer { translationY = sink * (KEY_DEPTH.toPx() - 1.dp.toPx()) }
                 .drawBehind {
-                    val r = size.minDimension / 2f
-                    // Cuerpo: velo claro casi transparente.
-                    drawCircle(Color.White.copy(alpha = if (dark) 0.07f else 0.32f))
-                    // Tinte del acento, más denso hacia el borde (como el canto de una lente).
+                    drawCircle(Brush.verticalGradient(listOf(top, bottom)))
+                    // Brillo en el borde de arriba y sombra interior en el de abajo.
                     drawCircle(
-                        Brush.radialGradient(
-                            0f to accent.copy(alpha = 0.05f + 0.17f * tint),
-                            1f to accent.copy(alpha = 0.14f + 0.34f * tint),
-                            center = center,
-                            radius = r,
-                        )
-                    )
-                    // Banda de refracción: el borde se oscurece justo antes del canto.
-                    drawCircle(
-                        Brush.radialGradient(
-                            0.78f to Color.Transparent,
-                            0.95f to Color.Black.copy(alpha = if (dark) 0.22f else 0.08f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r,
-                        )
-                    )
-                    // Luz interior del canto.
-                    drawCircle(
-                        Brush.radialGradient(
-                            0.88f to Color.Transparent,
-                            1f to Color.White.copy(alpha = if (dark) 0.28f else 0.55f),
-                            center = center,
-                            radius = r,
-                        )
-                    )
-                    // Punto especular difuso arriba a la izquierda.
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = if (dark) 0.30f else 0.55f), Color.Transparent),
-                            center = Offset(size.width * 0.33f, size.height * 0.25f),
-                            radius = r * 0.42f,
-                        )
-                    )
-                    // Arco de luz nítido siguiendo el borde superior izquierdo.
-                    val inset = 7.dp.toPx()
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.70f),
-                        startAngle = 195f,
-                        sweepAngle = 62f,
-                        useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                    // Reflejo secundario abajo a la derecha.
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.28f),
-                        startAngle = 25f,
-                        sweepAngle = 40f,
-                        useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (top.luminance() > 0.5f) 0.9f else 0.35f),
+                            0.35f to Color.Transparent,
+                            0.7f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.25f),
+                        ),
+                        radius = size.minDimension / 2f - 1.dp.toPx(),
+                        style = Stroke(2.dp.toPx()),
                     )
                 }
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.sweepGradient(
-                        0f to Color.White.copy(alpha = 0.20f),
-                        0.125f to Color.White.copy(alpha = 0.60f),
-                        0.30f to Color.White.copy(alpha = 0.12f),
-                        0.50f to Color.White.copy(alpha = 0.30f),
-                        0.625f to Color.White.copy(alpha = 0.95f),
-                        0.78f to Color.White.copy(alpha = 0.45f),
-                        1f to Color.White.copy(alpha = 0.20f),
-                    ),
-                    shape = CircleShape,
-                )
-                // Listo: contorno rojo fijo. Grabando: el contorno respira en rojo.
-                .then(
-                    when {
-                        isRecording -> Modifier.border((1.5f + 2.5f * breath).dp, accent.copy(alpha = 0.45f + 0.5f * breath), CircleShape)
-                        ready -> Modifier.border(2.dp, accent.copy(alpha = 0.75f), CircleShape)
-                        else -> Modifier
-                    }
-                )
                 .semantics {
                     contentDescription = when {
                         isRecording -> "Parar grabación"
@@ -705,7 +630,6 @@ private fun RecordOrb(
                 Icon(
                     if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
                     contentDescription = null,
-                    tint = if (enabled) accent else accent.copy(alpha = 0.6f),
                     modifier = Modifier.size(orbSize * 0.26f),
                 )
                 if (enabled) {
@@ -717,7 +641,6 @@ private fun RecordOrb(
                     Text(
                         "Elige un tipo\nde grabación",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }

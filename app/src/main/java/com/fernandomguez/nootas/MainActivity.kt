@@ -1,9 +1,12 @@
 package com.fernandomguez.nootas
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -55,8 +58,10 @@ import com.fernandomguez.nootas.ui.theme.AuroraBackground
 import com.fernandomguez.nootas.ui.theme.FloatingCapsuleHeight
 import com.fernandomguez.nootas.ui.theme.FloatingGlassCapsule
 import com.fernandomguez.nootas.ui.theme.LocalFloatingBarInset
+import com.fernandomguez.nootas.ui.theme.LocalGlass
 import com.fernandomguez.nootas.ui.theme.NootasTheme
 import com.fernandomguez.nootas.ui.viewmodel.NotesViewModel
+import com.fernandomguez.nootas.ui.viewmodel.UiState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -65,8 +70,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NootasTheme {
-                NootasApp()
+            // Un único ViewModel compartido por todas las pantallas (ámbito de la Activity).
+            val viewModel: NotesViewModel = viewModel(factory = NotesViewModel.Factory)
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val dark = state.themeMode.isDark(isSystemInDarkTheme())
+            // Los iconos de las barras del sistema siguen el tema elegido, no el del teléfono.
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            NootasTheme(darkTheme = dark) {
+                NootasApp(viewModel, state)
             }
         }
     }
@@ -100,10 +114,7 @@ private fun NavHostController.navigateTopLevel(route: String) {
 }
 
 @Composable
-private fun NootasApp() {
-    // Un único ViewModel compartido por todas las pantallas (ámbito de la Activity).
-    val viewModel: NotesViewModel = viewModel(factory = NotesViewModel.Factory)
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+private fun NootasApp(viewModel: NotesViewModel, state: UiState) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val hazeState = rememberHazeState()
@@ -209,6 +220,8 @@ private fun NootasApp() {
                         SettingsScreen(
                             hasApiKey = state.hasApiKey,
                             maskedApiKey = state.maskedApiKey,
+                            themeMode = state.themeMode,
+                            onSelectTheme = viewModel::selectTheme,
                             onSave = viewModel::saveApiKey,
                             onClear = viewModel::clearApiKey,
                         )
@@ -242,9 +255,9 @@ private fun NootasApp() {
                             },
                             label = { Text(dest.label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
                                 selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = LocalGlass.current.selected,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),

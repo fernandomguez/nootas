@@ -2,6 +2,13 @@ package com.fernandomguez.nootas.ui.screens
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.fernandomguez.nootas.ui.theme.LocalGlass
+import kotlin.math.roundToInt
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -182,6 +189,8 @@ fun HistoryScreen(
             }
         }
         ModeFilter(modeFilter, onSelectMode)
+        // Buscando o con el teclado abierto, el alto es para los resultados.
+        if (!filter.isActive && imeBottom == 0.dp) NoteStats(notes)
     }
     val showSelectionRow = visible.isNotEmpty() || (selecting && notes.isNotEmpty())
     val selectionRow: @Composable () -> Unit = {
@@ -381,9 +390,13 @@ private fun SearchBar(query: TextFieldState, onSearch: () -> Unit, modifier: Mod
             }
         },
         lineLimits = TextFieldLineLimits.SingleLine,
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = LocalGlass.current.control,
+            focusedContainerColor = LocalGlass.current.control,
+        ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         onKeyboardAction = { onSearch() },
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
     )
 }
 
@@ -415,6 +428,7 @@ private fun ModeFilter(selected: String?, onSelect: (String?) -> Unit) {
             onClick = { onSelect(null) },
             label = { Text("Todas") },
             modifier = chip(null),
+            shape = CircleShape,
         )
         NoteTemplate.entries.forEach { template ->
             FilterChip(
@@ -422,7 +436,71 @@ private fun ModeFilter(selected: String?, onSelect: (String?) -> Unit) {
                 onClick = { onSelect(template.name) },
                 label = { Text(template.displayName) },
                 modifier = chip(template.name),
+                shape = CircleShape,
             )
+        }
+    }
+}
+
+/** Completadas, pendientes y minutos grabados, cada uno con un gráfico mínimo de sus datos. */
+@Composable
+private fun NoteStats(notes: List<NoteEntity>) {
+    val completed = notes.count { it.status == NoteStatus.COMPLETED }
+    val pending = notes.count { it.status == NoteStatus.PENDING }
+    // Las tres últimas grabaciones (la lista viene de la más nueva a la más antigua).
+    val latest = notes.take(3).map { it.durationMs }
+    val longest = latest.maxOfOrNull { it } ?: 0L
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        StatCard("Completadas", "$completed", Modifier.weight(1f)) { Dots(completed, notes.size) }
+        StatCard("Pendientes", "$pending", Modifier.weight(1f)) { Dots(pending, notes.size) }
+        StatCard("Minutos", "${notes.sumOf { it.durationMs } / 60_000}", Modifier.weight(1f)) {
+            Bars(latest.map { if (longest > 0) it.toFloat() / longest else 0f })
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, modifier: Modifier = Modifier, graph: @Composable () -> Unit) {
+    GlassPanel(modifier, contentPadding = 12.dp) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.weight(1f))
+            graph()
+        }
+    }
+}
+
+/** Cuatro puntos: la parte del total que representa [count] (al menos uno si hay alguno). */
+@Composable
+private fun Dots(count: Int, total: Int) {
+    val filled = if (count == 0 || total == 0) 0 else ((count * 4f / total).roundToInt()).coerceIn(1, 4)
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.padding(bottom = 6.dp).size(width = 33.dp, height = 6.dp)) {
+        val radius = size.height / 2
+        repeat(4) { i ->
+            drawCircle(
+                if (i < filled) color else color.copy(alpha = 0.22f),
+                radius,
+                Offset(radius + i * 9.dp.toPx(), radius),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Bars(values: List<Float>) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.padding(bottom = 4.dp).size(width = 21.dp, height = 20.dp)) {
+        val width = 5.dp.toPx()
+        val corner = CornerRadius(width / 2)
+        values.forEachIndexed { i, value ->
+            val x = i * 8.dp.toPx()
+            drawRoundRect(color.copy(alpha = 0.14f), Offset(x, 0f), Size(width, size.height), corner)
+            val height = (size.height * value).coerceAtLeast(width)
+            drawRoundRect(color, Offset(x, size.height - height), Size(width, height), corner)
         }
     }
 }
@@ -498,7 +576,6 @@ private fun NoteRow(
     onDelete: () -> Unit,
 ) {
     val status = if (isProcessing) NoteStatus.PROCESSING else note.status
-    val tint = statusColor(status)
     val sizeText = remember(note.filePath, note.status) { formatSize(File(note.filePath).length()) }
     Row(
         modifier = Modifier
@@ -518,10 +595,10 @@ private fun NoteRow(
         Box(
             Modifier
                 .size(44.dp)
-                .background(tint.copy(alpha = 0.16f), CircleShape),
+                .background(LocalGlass.current.control, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(templateIcon(note.templateType), contentDescription = null, tint = tint)
+            Icon(templateIcon(note.templateType), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

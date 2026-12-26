@@ -5,10 +5,19 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.fernandomguez.nootas.data.local.ThemeMode
+import com.fernandomguez.nootas.ui.theme.LocalGlass
+import com.fernandomguez.nootas.ui.theme.glass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,20 +25,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +44,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import com.fernandomguez.nootas.ui.theme.GlassPanel
 import com.fernandomguez.nootas.ui.theme.LargeTitle
 import com.fernandomguez.nootas.ui.theme.LocalFloatingBarInset
-import com.fernandomguez.nootas.ui.theme.contourGlow
 
 @Composable
 fun SettingsScreen(
@@ -63,12 +67,11 @@ fun SettingsScreen(
     maskedApiKey: String?,
     onSave: (String) -> Unit,
     onClear: () -> Unit,
+    themeMode: ThemeMode,
+    onSelectTheme: (ThemeMode) -> Unit,
 ) {
-    // Con una key guardada, el formulario solo aparece al pulsar «Añadir nueva API key».
-    var editing by rememberSaveable { mutableStateOf(false) }
-    // Al guardarse una key nueva (o borrarse la actual) se vuelve a la vista de resumen.
-    LaunchedEffect(hasApiKey, maskedApiKey) { editing = false }
-    val showForm = !hasApiKey || editing
+    // Para cambiar de key se elimina la guardada y vuelve a salir el campo.
+    val showForm = !hasApiKey
 
     Column(modifier = Modifier.fillMaxSize()) {
         LargeTitle(title = "Ajustes")
@@ -94,17 +97,9 @@ fun SettingsScreen(
                 label = "apiKeyMode",
             ) { form ->
                 if (form) {
-                    ApiKeyForm(
-                        isReplacing = hasApiKey,
-                        onSave = onSave,
-                        onCancel = { editing = false },
-                    )
+                    ApiKeyForm(onSave = onSave)
                 } else {
-                    SavedKeyCard(
-                        maskedApiKey = maskedApiKey,
-                        onAddNew = { editing = true },
-                        onClear = onClear,
-                    )
+                    SavedKeyCard(maskedApiKey = maskedApiKey, onClear = onClear)
                 }
             }
 
@@ -112,47 +107,85 @@ fun SettingsScreen(
                 ApiKeyHelpCard()
             }
 
-            GlassPanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "La key se guarda cifrada en este dispositivo y solo se envía a la API de Google. " +
-                            "El audio se borra del servidor en cuanto se genera la nota.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            ThemeCard(themeMode, onSelectTheme)
         }
         }
     }
 }
 
-/** Resumen llamativo cuando ya hay una key: tarjeta tintada con el acento y check grande. */
+/** Qué se hace con la key, al pie de su tarjeta. */
 @Composable
-private fun SavedKeyCard(maskedApiKey: String?, onAddNew: () -> Unit, onClear: () -> Unit) {
+private fun PrivacyNote() {
+    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "La key se guarda cifrada en este dispositivo y solo se envía a la API de Google. " +
+                "El audio se borra del servidor en cuanto se genera la nota.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ThemeCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val glass = LocalGlass.current
+    GlassPanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+        Text("Tema", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().glass(CircleShape).padding(4.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                val isSelected = mode == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) glass.selected else Color.Transparent)
+                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(mode) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        mode.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "«Auto» sigue el tema del teléfono.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Resumen cuando ya hay una key. */
+@Composable
+private fun SavedKeyCard(maskedApiKey: String?, onClear: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Borrar API key") },
+            title = { Text("Eliminar API key") },
             text = { Text("Las notas nuevas quedarán pendientes hasta que guardes otra clave.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
                     onClear()
-                }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+                }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancelar") } },
         )
     }
-    GlassPanel(
-        modifier = Modifier
-            .fillMaxWidth()
-            .contourGlow(MaterialTheme.shapes.large, width = 1.5.dp, glow = primary.copy(alpha = 0.9f)),
-        fill = primary.copy(alpha = 0.16f),
-    ) {
+    GlassPanel(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
                 Modifier
@@ -182,36 +215,27 @@ private fun SavedKeyCard(maskedApiKey: String?, onAddNew: () -> Unit, onClear: (
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(16.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Spacer(Modifier.height(4.dp))
+        TextButton(
+            onClick = { confirmClear = true },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
         ) {
-            FilledTonalButton(onClick = onAddNew) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Añadir nueva API key")
-            }
-            TextButton(onClick = { confirmClear = true }) {
-                Text("Borrar", color = MaterialTheme.colorScheme.error)
-            }
+            Text("Eliminar API key", color = MaterialTheme.colorScheme.error)
         }
+        PrivacyNote()
     }
 }
 
 @Composable
-private fun ApiKeyForm(isReplacing: Boolean, onSave: (String) -> Unit, onCancel: () -> Unit) {
+private fun ApiKeyForm(onSave: (String) -> Unit) {
     // El campo empieza vacío: la key guardada nunca se vuelve a mostrar completa.
     var input by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
 
     GlassPanel(Modifier.fillMaxWidth()) {
+        Text("API key de Google AI Studio", style = MaterialTheme.typography.titleMedium)
         Text(
-            if (isReplacing) "Nueva API key" else "API key de Google AI Studio",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            if (isReplacing) "Sustituirá a la que tienes guardada." else "Todavía no hay ninguna guardada.",
+            "Todavía no hay ninguna guardada.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -240,18 +264,14 @@ private fun ApiKeyForm(isReplacing: Boolean, onSave: (String) -> Unit, onCancel:
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    onSave(input)
-                    input = ""
-                    visible = false
-                },
-                enabled = input.isNotBlank(),
-            ) { Text("Guardar") }
-            if (isReplacing) {
-                TextButton(onClick = onCancel) { Text("Cancelar") }
-            }
-        }
+        Button(
+            onClick = {
+                onSave(input)
+                input = ""
+                visible = false
+            },
+            enabled = input.isNotBlank(),
+        ) { Text("Guardar") }
+        PrivacyNote()
     }
 }

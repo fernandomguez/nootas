@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -41,6 +40,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.fernandomguez.nootas.ui.theme.AuroraBackground
+import com.fernandomguez.nootas.ui.theme.LocalGlass
 import com.fernandomguez.nootas.ui.viewmodel.NoteEditorState
 
 /**
@@ -110,8 +110,8 @@ fun NoteEditScreen(
                 return@Column
             }
             val colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = LocalGlass.current.control,
+                focusedContainerColor = LocalGlass.current.control,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
             )
             if (!compact) {

@@ -67,13 +67,13 @@ internal fun ApiKeySteps(modifier: Modifier = Modifier) {
                 Box(
                     Modifier
                         .size(26.dp)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape),
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "${index + 1}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
                 Text(step, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 3.dp))

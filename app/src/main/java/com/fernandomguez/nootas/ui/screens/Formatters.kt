@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.fernandomguez.nootas.data.local.NoteStatus
+import com.fernandomguez.nootas.ui.theme.LocalGlass
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,13 +40,13 @@ internal fun statusLabel(status: NoteStatus): String = when (status) {
     NoteStatus.ERROR -> "Error"
 }
 
-/** Color de cada estado: rojo para grabando/error, y los tonos del tema para el resto. */
+/** Color de cada estado: rojo para grabando/error, naranja pendiente y verde completada. */
 @Composable
 internal fun statusColor(status: NoteStatus): Color = when (status) {
     NoteStatus.RECORDING, NoteStatus.ERROR -> MaterialTheme.colorScheme.error
     NoteStatus.PENDING -> MaterialTheme.colorScheme.tertiary
     NoteStatus.PROCESSING -> MaterialTheme.colorScheme.secondary
-    NoteStatus.COMPLETED -> MaterialTheme.colorScheme.primary
+    NoteStatus.COMPLETED -> if (LocalGlass.current.isDark) Color(0xFF5FD3AE) else Color(0xFF00684F)
 }
 
 /** Píldora de estado: punto de color + texto, sobre un tinte translúcido del mismo color. */

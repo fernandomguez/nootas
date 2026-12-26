@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -31,6 +32,7 @@ val FloatingCapsuleHeight = 68.dp
 fun FloatingGlassCapsule(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
+    height: Dp = FloatingCapsuleHeight,
     content: @Composable RowScope.() -> Unit,
 ) {
     val g = LocalGlass.current
@@ -46,7 +48,7 @@ fun FloatingGlassCapsule(
     }
     Row(
         modifier = modifier
-            .height(FloatingCapsuleHeight)
+            .height(height)
             .shadow(18.dp, CircleShape, clip = false, ambientColor = g.shadow, spotColor = g.shadow)
             .clip(CircleShape)
             .hazeBlur(input = HazeInput.Sources(hazeState), style = style)

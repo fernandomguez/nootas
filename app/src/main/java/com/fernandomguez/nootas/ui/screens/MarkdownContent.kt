@@ -21,6 +21,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -31,6 +33,9 @@ import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -208,8 +213,13 @@ private fun table(header: List<String>, rows: List<List<String>>): MdBlock.Table
     return MdBlock.Table(header.padded(), rows.map { it.padded() })
 }
 
-/** `**negrita**` → SpanStyle en negrita. */
-internal fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+/** Qué horas de la nota se pueden tocar y qué pasa al tocarlas. */
+internal class NoteTimeActions(val markers: List<Long>, val durationMs: Long, val onPlay: (Long) -> Unit)
+
+private val LocalNoteTimes = staticCompositionLocalOf<NoteTimeActions?> { null }
+
+/** `**negrita**` → SpanStyle en negrita. Con [times], las horas tras una ⭐ se pueden tocar. */
+internal fun inlineMarkdown(text: String, times: NoteTimeActions? = null): AnnotatedString = buildAnnotatedString {
     var last = 0
     for (match in BOLD_REGEX.findAll(text)) {
         append(text.substring(last, match.range.first))
@@ -217,10 +227,31 @@ internal fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedStrin
         last = match.range.last + 1
     }
     append(text.substring(last))
+    if (times != null) {
+        val style = TextLinkStyles(SpanStyle(fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline))
+        timeLinks(toAnnotatedString().text, times.markers, times.durationMs).forEach { link ->
+            addLink(
+                LinkAnnotation.Clickable("time", style) { times.onPlay(link.ms) },
+                link.range.first,
+                link.range.last + 1,
+            )
+        }
+    }
 }
 
 @Composable
-internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier) {
+private fun noteText(text: String): AnnotatedString {
+    val times = LocalNoteTimes.current
+    return remember(text, times) { inlineMarkdown(text, times) }
+}
+
+@Composable
+internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier, times: NoteTimeActions? = null) {
+    CompositionLocalProvider(LocalNoteTimes provides times) { MarkdownBlocks(markdown, modifier) }
+}
+
+@Composable
+private fun MarkdownBlocks(markdown: String, modifier: Modifier) {
     val parsed = remember(markdown) { parseMarkdown(markdown) }
     SelectionContainer(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,7 +285,7 @@ internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier) {
             parsed.blocks.forEach { block ->
                 when (block) {
                     is MdBlock.Heading -> Text(
-                        text = inlineMarkdown(block.text),
+                        text = noteText(block.text),
                         style = when (block.level) {
                             1 -> MaterialTheme.typography.headlineSmall
                             2 -> MaterialTheme.typography.titleLarge
@@ -265,7 +296,7 @@ internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier) {
                     is MdBlock.Bullet -> Row(Modifier.padding(start = (block.indent * 16).dp)) {
                         Text("•", style = MaterialTheme.typography.bodyLarge)
                         Text(" ", modifier = Modifier.width(4.dp))
-                        Text(inlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge)
+                        Text(noteText(block.text), style = MaterialTheme.typography.bodyLarge)
                     }
                     is MdBlock.Task -> Row(Modifier.padding(start = (block.indent * 16).dp)) {
                         Icon(
@@ -275,15 +306,15 @@ internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier) {
                             modifier = Modifier.padding(top = 2.dp).size(20.dp),
                         )
                         Text(" ", modifier = Modifier.width(6.dp))
-                        Text(inlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge)
+                        Text(noteText(block.text), style = MaterialTheme.typography.bodyLarge)
                     }
                     is MdBlock.Numbered -> Row(Modifier.padding(start = (block.indent * 16).dp)) {
                         Text(block.marker, style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.width(6.dp))
-                        Text(inlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge)
+                        Text(noteText(block.text), style = MaterialTheme.typography.bodyLarge)
                     }
                     is MdBlock.Table -> MarkdownTable(block)
-                    is MdBlock.Paragraph -> Text(inlineMarkdown(block.text), style = MaterialTheme.typography.bodyLarge)
+                    is MdBlock.Paragraph -> Text(noteText(block.text), style = MaterialTheme.typography.bodyLarge)
                     MdBlock.Rule -> HorizontalDivider()
                 }
             }
@@ -316,7 +347,7 @@ private fun MarkdownTable(table: MdBlock.Table) {
                 rows.forEachIndexed { rowIndex, row ->
                     row.forEachIndexed { columnIndex, cell ->
                         Text(
-                            text = inlineMarkdown(cell),
+                            text = noteText(cell),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (rowIndex == 0) FontWeight.Bold else null,
                             modifier = Modifier

@@ -15,6 +15,8 @@ import com.fernandomguez.nootas.data.local.NoteEntity
 import com.fernandomguez.nootas.data.local.NoteStatus
 import com.fernandomguez.nootas.data.local.RecordingStorage
 import com.fernandomguez.nootas.data.local.SecurePreferences
+import com.fernandomguez.nootas.data.local.ThemeMode
+import com.fernandomguez.nootas.data.local.ThemePreferences
 import com.fernandomguez.nootas.data.remote.NoteTemplate
 import com.fernandomguez.nootas.data.remote.PromptTemplates
 import com.fernandomguez.nootas.service.AudioRecordingService
@@ -76,6 +78,7 @@ data class UiState(
     val elapsedMs: Long = 0,
     /** Momentos importantes (ms desde el inicio) de la grabación en curso o de la última. */
     val markers: List<Long> = emptyList(),
+    val themeMode: ThemeMode = ThemeMode.AUTO,
     val hasApiKey: Boolean = false,
     /** API key enmascarada (`AIza…xyz1`) para Settings; nunca la key completa. */
     val maskedApiKey: String? = null,
@@ -101,9 +104,11 @@ class NotesViewModel(
     app: Application,
     private val dao: NoteDao,
     private val prefs: SecurePreferences,
+    private val themePrefs: ThemePreferences,
 ) : AndroidViewModel(app) {
 
-    private val _uiState = MutableStateFlow(UiState())
+    // El tema se lee ya al crear el estado: si llegara después, la app parpadearía al abrirse.
+    private val _uiState = MutableStateFlow(UiState(themeMode = themePrefs.get()))
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     /**
@@ -145,6 +150,11 @@ class NotesViewModel(
     }
 
     // region Grabación
+
+    fun selectTheme(mode: ThemeMode) {
+        themePrefs.set(mode)
+        _uiState.update { it.copy(themeMode = mode) }
+    }
 
     fun startRecording() {
         if (currentNoteId != null || AudioRecordingService.isRecording.value) return
@@ -875,7 +885,7 @@ class NotesViewModel(
                 NotesViewModel(
                     app = app,
                     dao = AppDatabase.getInstance(app).noteDao(),
-                    prefs = SecurePreferences(app),
+                    prefs = SecurePreferences(app), ThemePreferences(app),
                 )
             }
         }
